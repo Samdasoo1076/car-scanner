@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Android 11 and below: classic Bluetooth SPP needs legacy Bluetooth + location. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+
+    <!-- Android 12+: nearby devices. The scanner advertises no location use. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!-- Wi-Fi ELM327 adapters (192.168.0.10:35000). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.CarScanner">
+
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.CarScanner">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".ui.DashboardActivity" android:exported="false" />
+        <activity android:name=".ui.LiveDataActivity" android:exported="false" />
+        <activity android:name=".ui.AllSensorsActivity" android:exported="false" />
+        <activity android:name=".ui.DtcActivity" android:exported="false" />
+        <activity android:name=".ui.FreezeFrameActivity" android:exported="false" />
+        <activity android:name=".ui.EmissionsActivity" android:exported="false" />
+        <activity android:name=".ui.AccelerationActivity" android:exported="false" />
+        <activity android:name=".ui.StatisticsActivity" android:exported="false" />
+        <activity android:name=".ui.HudActivity" android:exported="false" />
+        <activity android:name=".ui.SettingsActivity" android:exported="false" />
+        <activity android:name=".ui.TerminalActivity" android:exported="false" />
+
+    </application>
+
+</manifest>

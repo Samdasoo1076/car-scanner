@@ -1,0 +1,38 @@
+# Build tools (JDK / Android SDK, shared via symlink to another workspace project)
+.tools
+.tools/
+libs/
+
+# Build outputs
+build/
+.gradle/
+app/build/
+out/
+dist/
+*.apk
+*.aab
+*.ap_
+*.idsig
+*.dex
+*.jar.tmp
+
+# Signing material — never commit
+keystore/
+*.jks
+*.keystore
+*.p12
+*.pfx
+signing.properties
+local.properties
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Logs / temp
+*.log
+*.part
+*.tmp
