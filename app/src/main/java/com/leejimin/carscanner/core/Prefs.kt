@@ -75,6 +75,11 @@ class Prefs(context: Context) {
         get() = sp.getLong("car_vehicle_id", 0L)
         set(value) { sp.edit().putLong("car_vehicle_id", value).apply() }
 
+    /** 화면에 보여 줄 차량 이름. id만으로는 어느 차인지 알기 어렵다. */
+    var carVehicleName: String
+        get() = sp.getString("car_vehicle_name", "") ?: ""
+        set(value) { sp.edit().putString("car_vehicle_name", value).apply() }
+
     var autoUpload: Boolean
         get() = sp.getBoolean("car_auto_upload", true)
         set(value) { sp.edit().putBoolean("car_auto_upload", value).apply() }

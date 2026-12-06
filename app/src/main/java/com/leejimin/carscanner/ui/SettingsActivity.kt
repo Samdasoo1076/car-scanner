@@ -282,7 +282,7 @@ class SettingsActivity : CarActivity() {
         if (!::moneyStatus.isInitialized) return
         val linked = CarSync.isLinked(this)
         val account = CarSync.accountLabel(this)
-        val vehicle = prefs.carVehicleId.takeIf { it > 0 }?.let { "#$it" } ?: "선택 안 함"
+        val vehicle = prefs.carVehicleName.ifBlank { prefs.carVehicleId.takeIf { it > 0 }?.let { "#$it" } ?: "" }.ifBlank { "선택 안 함" }
         moneyStatus.text = when {
             linked && account != null -> "연결됨 · $account · 차량 $vehicle"
             linked -> "연결됨 · 차량 $vehicle"
@@ -363,7 +363,7 @@ class SettingsActivity : CarActivity() {
                 AlertDialog.Builder(this)
                     .setTitle("차량 선택")
                     .setItems(labels.toTypedArray()) { _, index ->
-                        CarSync.selectVehicle(this, vehicles[index].id)
+                        CarSync.selectVehicle(this, vehicles[index])
                         toast("${vehicles[index].name}(으)로 선택했습니다")
                         renderMoney()
                     }
@@ -394,7 +394,7 @@ class SettingsActivity : CarActivity() {
                 runBackground({
                     val vehicle: CarVehicle = CarSync.createVehicle(this, nameField.text.toString(), plateField.text.toString())
                     runOnUiThread {
-                        CarSync.selectVehicle(this, vehicle.id)
+                        CarSync.selectVehicle(this, vehicle)
                         toast("${vehicle.name} 등록 완료")
                         renderMoney()
                     }

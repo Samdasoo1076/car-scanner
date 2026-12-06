@@ -83,6 +83,7 @@ object CarSync {
         )
         val id = Values.long(response, "id") ?: throw IllegalStateException("차량을 등록하지 못했습니다.")
         prefs.carVehicleId = id
+        prefs.carVehicleName = name.trim()
         return CarVehicle(id, name.trim(), plate.trim())
     }
 
@@ -100,11 +101,14 @@ object CarSync {
         if (month != null) input["month"] = month
         val dashboard = CarBookParser.parse(api(prefs).post("tools_car_dashboard", input))
         dashboard.odometer?.let { if (it > prefs.odometerBase) prefs.odometerBase = it }
+        prefs.carVehicleName = dashboard.vehicle.name
         return dashboard
     }
 
-    fun selectVehicle(context: Context, vehicleId: Long) {
-        Prefs(context).carVehicleId = vehicleId
+    fun selectVehicle(context: Context, vehicle: CarVehicle) {
+        val prefs = Prefs(context)
+        prefs.carVehicleId = vehicle.id
+        prefs.carVehicleName = vehicle.name
     }
 
     fun saveOdometer(context: Context, km: Int): Int {
