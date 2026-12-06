@@ -9,7 +9,8 @@ Car Scanner ELM OBD2의 **공개된 화면 구성과 기능**만 참고했고, �
 - 버전: `1.0.0` (versionCode 1)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 순수 Android SDK + Kotlin stdlib (AndroidX·AAR·Gradle 의존성 없음)
-- APK: `dist/app-debug.apk` → 배포 사본 `downloads/car-scanner-1.0.0.apk`
+- APK: [Releases v1.0.0](https://github.com/Samdasoo1076/car-scanner/releases/tag/v1.0.0) 의 `car-scanner-1.0.0.apk`
+  (빌드 산출물 `dist/`, 서명 키 `keystore/`, 빌드 도구 `.tools/`는 저장소에 올리지 않습니다)
 
 ## 화면
 
