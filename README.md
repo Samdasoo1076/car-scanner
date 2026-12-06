@@ -6,10 +6,10 @@ Car Scanner ELM OBD2의 **공개된 화면 구성과 기능**만 참고했고, �
 (상용 앱의 APK/바이너리는 사용하지 않았습니다).
 
 - 패키지: `com.leejimin.carscanner`
-- 버전: `1.0.0` (versionCode 1)
+- 버전: `1.1.0` (versionCode 2)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 순수 Android SDK + Kotlin stdlib (AndroidX·AAR·Gradle 의존성 없음)
-- APK: [Releases v1.0.0](https://github.com/Samdasoo1076/car-scanner/releases/tag/v1.0.0) 의 `car-scanner-1.0.0.apk`
+- APK: [Releases v1.1.0](https://github.com/Samdasoo1076/car-scanner/releases/tag/v1.1.0) 의 `car-scanner-1.1.0.apk`
   (빌드 산출물 `dist/`, 서명 키 `keystore/`, 빌드 도구 `.tools/`는 저장소에 올리지 않습니다)
 
 ## 화면
@@ -26,7 +26,8 @@ Car Scanner ELM OBD2의 **공개된 화면 구성과 기능**만 참고했고, �
 | 가속 테스트 | 0-60 km/h, 0-100 km/h, 0-200 m, 0-400 m 자동 출발 감지, 최고 기록 저장 |
 | 주행 통계 | 주행 시간·거리·평균/최고 속도·최고 RPM·평균 연비·소모 연료, 트립 초기화 |
 | HUD | 좌우 반전(앞유리 반사), 대형 속도, RPM 바, 냉각수·전압, MIL 경고 |
-| 연결 설정 | Classic/BLE/Wi-Fi/데모 선택, 페어링 기기 목록, ATZ 생략, 명령 간격, 배기량, 차량 이름, 진단 정보 |
+| 차계부 · 유지비 | 가계부에 저장된 차량 유지비(월/연/6개월), 실연비(km/L)·원/km, 주유 기록, 소모품 교체 임박, 최근 주행·차량 컨디션. 주유·교체·누적 주행거리 입력 |
+| 연결 설정 | Classic/BLE/Wi-Fi/데모 선택, 페어링 기기 목록, ATZ 생략, 명령 간격, 배기량, 차량 이름, 진단 정보, 가계부 연결·차량 선택·자동 저장 |
 | RAW 터미널 | AT 명령 직접 전송, Quick 명령, 세션 로그 전체 보기/복사/지우기 |
 
 ## 데모 모드
@@ -78,10 +79,46 @@ app/src/main/java/com/leejimin/carscanner/
     Elm327Session.kt        # AT 초기화, PID/DTC/프리즈/VIN, 링버퍼 로그
     Transport.kt            # Classic SPP(+리플렉션 폴백), BLE UART, Wi-Fi TCP, 데모
     DemoVehicle.kt          # 모닝 1.0 주행 시뮬레이터
-    Prefs.kt                # 연결/차량 설정
-    Vehicle.kt              # 폴링 스레드, 파생값, 히스토리, CSV 녹화
+    Prefs.kt                # 연결/차량/가계부 설정
+    Vehicle.kt              # 폴링 스레드, 파생값, 히스토리, CSV 녹화, 주행 저장
+    Json.kt                 # 작은 JSON 인코더·파서 (단위 시험 대상)
+    CarApi.kt               # money.leejimin.kr 모바일 API 호출
+    CarSync.kt              # 가계부 연결·차계부 조회·주행 전송
+    SyncQueue.kt            # 보내지 못한 주행 로컬 대기열
+    TripHealth.kt           # 배터리·냉각수·DTC 누적, 주행 스냅샷 생성
+    CarModels.kt            # 차계부 응답 모델
   ui/                       # 화면 (전부 코드로 그린 뷰 + 커스텀 Canvas 게이지)
 ```
+
+
+## 가계부(차계부) 연동
+
+`money.leejimin.kr`의 가계부와 연결하면 주행 기록이 차계부에 쌓입니다. 서버 API는
+`Samdasoo1076/money-app`의 `server/mobile/car-api.php`(같은 저장소 README의 "서버 API — 차량 · 차계부 연동")입니다.
+
+### 연결
+
+1. **연결 설정 → 가계부 연동 → [가계부와 연결]** → 12자리 코드가 나옵니다.
+2. [브라우저 열기]로 `https://money.leejimin.kr/mobile/connect.php?code=…`를 열고, 가계부에 로그인한 상태에서 **[이 계정에 연결 허용]** 을 누릅니다.
+3. 앱이 3초마다 확인해 `연결됨`이 되면 **차량 선택·등록**에서 차량을 고릅니다(없으면 이름·번호로 등록).
+4. 토큰을 직접 넣고 싶으면 **토큰 붙여넣기**로 64자 토큰을 입력할 수 있습니다.
+
+### 주행 저장
+
+- 연결을 해제하거나 통신이 끊기면 그때까지의 주행(거리·시간·평균/최고 속도·평균 연비·연료·고장 코드 수)과
+  차량 컨디션(배터리 최저/충전 전압·냉각수 최고 온도·MIL·DTC)을 서버로 보냅니다.
+- 인터넷이 없거나 서버가 잠시 응답하지 않으면 앱 안 대기열(최대 40건)에 쌓아 두었다가 다음에 다시 보냅니다.
+  같은 주행 번호로 다시 보내므로 서버에 두 건이 생기지 않습니다.
+- 데모 모드 주행은 자동 전송하지 않습니다(주행 통계 화면의 **[이 주행을 가계부에 저장]** 으로만 보냅니다).
+- 누적 주행거리는 차계부 화면이나 **누적 주행거리 입력**에서 넣고, 주행마다 주행거리만큼 늘려 보냅니다.
+
+### 가계부에서 자동으로 연결되는 것
+
+- 주유소·하이패스·주차장·세차·카센터·자동차보험·자동차세·자동차용품 결제 알림은 차량 유지비로 자동 연결됩니다
+  (차량이 한 대이거나 설정에서 차량을 고른 경우, 가계부 앱에서 끌 수 있음).
+- 주유 기록에 주유량과 누적 주행거리가 있으면 구간 실연비와 원/km를 서버가 계산합니다.
+- 차계부 화면의 **교체** 버튼으로 엔진오일·에어컨 필터·브레이크 패드·배터리 등의 교체 시점을 기록하면
+  남은 거리·날짜와 임박 상태를 다시 계산합니다.
 
 ## 알려진 제한
 
@@ -90,5 +127,6 @@ app/src/main/java/com/leejimin/carscanner/
 - CSV는 Android 10 이상에서 `Downloads/CarScanner/`로 내보내고 공유 시트를 띄웁니다.
   Android 8~9에서는 앱 전용 폴더(`Android/data/com.leejimin.carscanner/files/recordings`)에 저장됩니다.
 - 순간 연비는 정상 연소(λ=1) 가정의 계산값이며, ECU의 정확한 분사량이 아닙니다.
+- 가계부 연동은 서버에 `money-app`의 차량 API가 배포되어 있어야 동작합니다. 배포 전에는 "차계부를 불러오지 못했습니다"로 표시됩니다.
 - 화면이 보이지 않고 CSV 녹화도 하지 않을 때는 어댑터 폴링을 멈춰 배터리 소모를 줄입니다.
   (연결은 유지되므로 앱으로 돌아오면 바로 값이 갱신됩니다.)

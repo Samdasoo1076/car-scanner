@@ -6,6 +6,8 @@ import android.os.Looper
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.leejimin.carscanner.core.CarSync
+import com.leejimin.carscanner.core.Prefs
 import com.leejimin.carscanner.core.Vehicle
 
 /** Trip summary accumulated while the app is connected. */
@@ -45,8 +47,10 @@ class StatisticsActivity : CarActivity() {
         actions.addView(actionButton("트립 초기화", filled = false, accent = Palette.RED) { confirmReset() },
             LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         body.addView(actions)
+        body.addView(spacer(8f))
+        body.addView(actionButton("이 주행을 가계부에 저장", filled = true) { saveToLedger() })
         body.addView(spacer(12f))
-        body.addView(label("연결이 유지되는 동안 누적됩니다. 앱에서 연결을 해제하면 트립도 초기화됩니다.", 11f, Palette.DIM))
+        body.addView(label("연결이 유지되는 동안 누적됩니다. 가계부에 연결해 두면 연결을 해제할 때 이 주행이 차계부로 자동 전송됩니다.", 11f, Palette.DIM))
         render()
     }
 
@@ -90,6 +94,36 @@ class StatisticsActivity : CarActivity() {
         samples.text = "%d".format(trip.sampleCount)
         averageEconomy.text = trip.averageKilometersPerLiter?.let { "%.1f km/L".format(it) } ?: "—"
         fuel.text = "%.2f L".format(trip.fuelLiters)
+    }
+
+    private fun saveToLedger() {
+        val prefs = Prefs(this)
+        if (!CarSync.isLinked(this)) {
+            toast("연결 설정에서 가계부와 먼저 연결해 주세요")
+            return
+        }
+        if (prefs.carVehicleId <= 0) {
+            toast("연결 설정에서 차량을 먼저 선택해 주세요")
+            return
+        }
+        val snapshot = Vehicle.saveTripNow(this) ?: run {
+            toast("저장할 주행이 없습니다")
+            return
+        }
+        toast("주행 ${"%.1f".format(snapshot.distanceKm)}km를 저장합니다")
+        Thread {
+            val result = runCatching { CarSync.uploadPending(this) }.getOrNull()
+            runOnUiThread {
+                toast(
+                    when {
+                        result == null -> "전송하지 못했습니다. 다음에 다시 시도합니다"
+                        result.sent > 0 -> "가계부에 저장했습니다"
+                        result.error != null -> result.error ?: "전송 대기 중입니다"
+                        else -> "전송 대기 중입니다"
+                    }
+                )
+            }
+        }.start()
     }
 
     private fun confirmReset() {

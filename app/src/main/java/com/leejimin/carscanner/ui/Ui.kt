@@ -181,6 +181,8 @@ abstract class CarActivity : Activity(), Vehicle.Listener {
     protected lateinit var body: LinearLayout
     protected lateinit var subtitleView: TextView
     protected var scrollable: Boolean = true
+    /** 화면이 다시 만들어질 때 되살릴 상태. onCreateScreen 에서 읽는다. */
+    protected var restoredState: Bundle? = null
     private var rootView: LinearLayout? = null
     private var subscribed = false
 
@@ -192,6 +194,7 @@ abstract class CarActivity : Activity(), Vehicle.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        restoredState = savedInstanceState
         window.statusBarColor = Palette.BG
         window.navigationBarColor = Palette.BG
         val root = LinearLayout(this).apply {

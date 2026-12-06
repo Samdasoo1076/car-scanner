@@ -88,6 +88,12 @@ object Vehicle {
 
     val trip = TripComputer()
 
+    /** 주행 중 배터리·냉각수·경고등. 연결을 시작할 때 비운다. */
+    val health = TripHealth()
+
+    @Volatile private var appContext: Context? = null
+    @Volatile private var lastQueuedTripStart = -1L
+
     private val listeners = CopyOnWriteArrayList<Listener>()
     private val main = Handler(Looper.getMainLooper())
     private val latest = LinkedHashMap<Int, Double>()
@@ -122,6 +128,7 @@ object Vehicle {
 
     fun connect(context: Context, spec: TransportSpec) {
         val appContext = context.applicationContext
+        this.appContext = appContext
         stopInternal("연결을 다시 시작합니다")
         val myGeneration = ++generation
         status = Status(Phase.CONNECTING, "어댑터에 연결하는 중…", demo = spec.kind == TransportKind.DEMO,
@@ -167,6 +174,8 @@ object Vehicle {
                 )
                 dispatchStatus()
                 trip.reset()
+                health.reset()
+                lastQueuedTripStart = -1L
                 lastSampleAt = SystemClock.elapsedRealtime()
                 running = true
                 pollLoop(newSession, myGeneration, monitor)
@@ -192,6 +201,8 @@ object Vehicle {
         status = status.copy(phase = Phase.ERROR, message = message)
         dispatchStatus()
         try { session?.disconnect() } catch (_: Exception) {}
+        // 통신이 끊겨도 그때까지 달린 주행은 남긴다.
+        queueFinishedTrip()
     }
 
     fun disconnect() {
@@ -208,8 +219,62 @@ object Vehicle {
         session = null
         latest.clear()
         synchronized(history) { history.clear() }
+        queueFinishedTrip()
         status = Status(Phase.IDLE, message)
         dispatchStatus()
+    }
+
+    /**
+     * 연결이 끝난 주행을 로컬 대기열에 넣는다. 토큰·차량이 준비돼 있으면 바로 전송을 시도한다.
+     * 자동 업로드를 꺼 두었거나 아직 연결하지 않았다면 대기열에도 넣지 않는다.
+     */
+    private fun queueFinishedTrip() {
+        val context = appContext ?: return
+        if (trip.distanceKm < 0.05) return
+        if (trip.startedAtMs == lastQueuedTripStart) return
+        val prefs = Prefs(context)
+        if (!prefs.autoUpload) return
+        // 데모 주행은 실제 가계부에 쌓지 않는다(사용자가 직접 저장할 때만 보낸다).
+        if (status.demo) return
+        lastQueuedTripStart = trip.startedAtMs
+        enqueueTrip(context, prefs, snapshot(context))
+    }
+
+    private fun snapshot(context: Context): TripSnapshot {
+        val prefs = Prefs(context)
+        return TripSnapshots.build(
+            startedAtMs = trip.startedAtMs,
+            endedAtMs = trip.endedAtMs,
+            distanceKm = trip.distanceKm,
+            drivingSeconds = trip.elapsedSeconds.toInt(),
+            maxSpeedKmh = trip.maxSpeedKmh,
+            fuelLiters = trip.fuelLiters,
+            odometerStartKm = prefs.odometer(),
+            health = health.snapshot(),
+            source = if (status.demo) "demo" else "obd"
+        )
+    }
+
+    private fun enqueueTrip(context: Context, prefs: Prefs, snapshot: TripSnapshot): Boolean {
+        val queued = CarSync.queue(context).add(snapshot.clientId, Json.write(snapshot.payload()), System.currentTimeMillis())
+        snapshot.odometerKm?.let { if (it > prefs.odometerBase) prefs.odometerBase = it }
+        if (queued && prefs.moneyToken.isNotBlank() && prefs.carVehicleId > 0) {
+            Thread({ runCatching { CarSync.uploadPending(context) } }, "car-scanner-upload").start()
+        }
+        return queued
+    }
+
+    /**
+     * 지금까지의 주행을 사용자가 직접 저장한다(자동 업로드가 꺼져 있어도 한 번 보낸다).
+     * 보낼 내용이 없으면 null, 대기열에 넣었으면 그 기록을 돌려준다.
+     */
+    fun saveTripNow(context: Context): TripSnapshot? {
+        if (trip.distanceKm < 0.05) return null
+        val prefs = Prefs(context)
+        val snapshot = snapshot(context)
+        lastQueuedTripStart = trip.startedAtMs
+        enqueueTrip(context, prefs, snapshot)
+        return snapshot
     }
 
     private fun pollLoop(elm: Elm327Session, myGeneration: Int, initialMonitor: MonitorStatus.Report?) {
@@ -259,6 +324,7 @@ object Vehicle {
                 val dt = ((now - lastSampleAt) / 1000.0).coerceIn(0.0, 5.0)
                 lastSampleAt = now
                 trip.onSample(sample.values[0x0D], sample.values[0x0C], sample.fuelRateLph, dt)
+                health.onSample(sample.voltage, sample.values[0x05], sample.monitor)
                 synchronized(recordingLock) { recorder?.append(sample) }
                 dispatchSample(sample)
             } catch (e: InterruptedException) {

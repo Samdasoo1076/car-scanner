@@ -83,6 +83,8 @@ class DtcActivity : CarActivity() {
 
     private fun renderCodes(target: Int, codes: List<String>) {
         if (!::listBox.isInitialized) return
+        // 확정 코드는 주행 기록의 차량 컨디션에도 남긴다.
+        if (target == 3) Vehicle.health.recordCodes(codes)
         val labelText = when (target) {
             3 -> "확정 코드"
             7 -> "대기 코드"
@@ -133,6 +135,7 @@ class DtcActivity : CarActivity() {
             .setPositiveButton("삭제") { _, _ ->
                 runBackground({
                     val ok = session.clearDtcs()
+                    if (ok) Vehicle.health.recordCodes(emptyList())
                     runOnUiThread {
                         toast(if (ok) "고장 코드를 삭제했습니다" else "삭제 요청이 거부되었습니다")
                         load()

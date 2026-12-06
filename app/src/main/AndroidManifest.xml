@@ -44,6 +44,7 @@
         <activity android:name=".ui.EmissionsActivity" android:exported="false" />
         <activity android:name=".ui.AccelerationActivity" android:exported="false" />
         <activity android:name=".ui.StatisticsActivity" android:exported="false" />
+        <activity android:name=".ui.CarBookActivity" android:exported="false" />
         <activity android:name=".ui.HudActivity" android:exported="false" />
         <activity android:name=".ui.SettingsActivity" android:exported="false" />
         <activity android:name=".ui.TerminalActivity" android:exported="false" />

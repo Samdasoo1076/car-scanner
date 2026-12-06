@@ -51,6 +51,41 @@ class Prefs(context: Context) {
         get() = sp.getString("last_protocol", "") ?: ""
         set(value) { sp.edit().putString("last_protocol", value).apply() }
 
+    // ------------------------------------------------------------ 가계부(차계부) 연동
+
+    var moneyServer: String
+        get() = sp.getString("money_server", ServerAddress.DEFAULT) ?: ServerAddress.DEFAULT
+        set(value) { sp.edit().putString("money_server", ServerAddress.normalize(value)).apply() }
+
+    /** 연결이 끝난 뒤 쓰는 64자 토큰. 연결 전에는 비어 있다. */
+    var moneyToken: String
+        get() = sp.getString("money_token", "") ?: ""
+        set(value) { sp.edit().putString("money_token", value).apply() }
+
+    /** 연결 코드를 받는 동안 쓰는 비밀값. 승인되면 그대로 토큰이 된다. */
+    var moneySecret: String
+        get() = sp.getString("money_secret", "") ?: ""
+        set(value) { sp.edit().putString("money_secret", value).apply() }
+
+    var moneyAccount: String
+        get() = sp.getString("money_account", "") ?: ""
+        set(value) { sp.edit().putString("money_account", value).apply() }
+
+    var carVehicleId: Long
+        get() = sp.getLong("car_vehicle_id", 0L)
+        set(value) { sp.edit().putLong("car_vehicle_id", value).apply() }
+
+    var autoUpload: Boolean
+        get() = sp.getBoolean("car_auto_upload", true)
+        set(value) { sp.edit().putBoolean("car_auto_upload", value).apply() }
+
+    /** 마지막으로 확인한 누적 주행거리. -1이면 아직 모른다. */
+    var odometerBase: Int
+        get() = sp.getInt("odometer_base", -1)
+        set(value) { sp.edit().putInt("odometer_base", value).apply() }
+
+    fun odometer(): Int? = odometerBase.takeIf { it >= 0 }
+
     fun bestResult(test: AccelerationTimer.Test): Double? =
         sp.getFloat("best_" + test.name, -1f).takeIf { it > 0 }?.toDouble()
 

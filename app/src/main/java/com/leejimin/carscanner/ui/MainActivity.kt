@@ -35,7 +35,7 @@ class MainActivity : CarActivity() {
         body.addView(spacer(14f))
         body.addView(buildGrid())
         body.addView(spacer(14f))
-        footer = label("버전 1.0.0 · ELM327 v1.5/v2.1 호환 · 실차 연결 전에는 데모 모드로 모든 화면을 확인할 수 있습니다", 11f, Palette.DIM)
+        footer = label("버전 1.1.0 · ELM327 v1.5/v2.1 호환 · 실차 연결 전에는 데모 모드로 모든 화면을 확인할 수 있습니다", 11f, Palette.DIM)
         footer.gravity = Gravity.CENTER
         body.addView(footer)
         refresh()
@@ -112,6 +112,7 @@ class MainActivity : CarActivity() {
             Tile("🌿", "배출가스 자가진단", "MIL · 모니터 상태") { open(EmissionsActivity::class.java) },
             Tile("⏱️", "가속 테스트", "0-60 · 0-100 · 400m") { open(AccelerationActivity::class.java) },
             Tile("🧮", "주행 통계", "트립 요약") { open(StatisticsActivity::class.java) },
+            Tile("📒", "차계부 · 유지비", "실연비 · 소모품") { open(CarBookActivity::class.java) },
             Tile("🪞", "HUD 모드", "앞유리 반사 표시") { open(HudActivity::class.java) },
             Tile("⚙️", "연결 설정 & 터미널", "어댑터 · RAW AT") { open(SettingsActivity::class.java) }
         )

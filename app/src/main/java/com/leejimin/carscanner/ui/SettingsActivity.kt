@@ -1,9 +1,14 @@
 package com.leejimin.carscanner.ui
 
 import android.Manifest
+import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -11,7 +16,10 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
+import com.leejimin.carscanner.core.CarSync
+import com.leejimin.carscanner.core.CarVehicle
 import com.leejimin.carscanner.core.Prefs
+import com.leejimin.carscanner.core.ServerAddress
 import com.leejimin.carscanner.core.TransportKind
 import com.leejimin.carscanner.core.TransportSpec
 import com.leejimin.carscanner.core.Vehicle
@@ -34,6 +42,12 @@ class SettingsActivity : CarActivity() {
     private lateinit var vehicleField: EditText
     private lateinit var atzSwitch: Switch
     private lateinit var diagText: TextView
+    private lateinit var moneyBox: LinearLayout
+    private lateinit var moneyStatus: TextView
+    private lateinit var moneyServerField: EditText
+    private lateinit var autoUploadSwitch: Switch
+    private val handler = Handler(Looper.getMainLooper())
+    private var pairingAttempts = 0
 
     override fun onCreateScreen() {
         prefs = Prefs(this)
@@ -56,6 +70,9 @@ class SettingsActivity : CarActivity() {
         body.addView(spacer(10f))
 
         body.addView(buildAdvanced())
+        body.addView(spacer(12f))
+
+        body.addView(buildMoneyBox())
         body.addView(spacer(12f))
 
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -216,6 +233,225 @@ class SettingsActivity : CarActivity() {
         return box
     }
 
+    // ------------------------------------------------------------ money (차계부) 연동
+
+    private fun buildMoneyBox(): LinearLayout {
+        moneyBox = card()
+        moneyBox.addView(label("가계부 연동 (차계부)", 13f, Palette.TEXT, bold = true))
+        moneyStatus = label("", 12f, Palette.DIM).apply { setPadding(0, dp(6f), 0, dp(4f)) }
+        moneyBox.addView(moneyStatus)
+
+        val linkRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        linkRow.addView(actionButton("가계부와 연결", filled = true) { startPairing() },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        linkRow.addView(hSpacer(8f))
+        linkRow.addView(actionButton("연결 해제", filled = false, accent = Palette.RED) { confirmUnlink() },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        moneyBox.addView(linkRow)
+        moneyBox.addView(spacer(6f))
+
+        val vehicleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        vehicleRow.addView(actionButton("차량 선택·등록", filled = false) { chooseVehicle() },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        vehicleRow.addView(hSpacer(8f))
+        vehicleRow.addView(actionButton("연결 확인", filled = false) { checkLink() },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        moneyBox.addView(vehicleRow)
+        moneyBox.addView(spacer(8f))
+
+        autoUploadSwitch = Switch(this).apply {
+            text = "주행을 가계부에 자동 저장"
+            textSize = 13f
+            setTextColor(Palette.TEXT)
+            isChecked = prefs.autoUpload
+            setOnCheckedChangeListener { _, value -> prefs.autoUpload = value }
+        }
+        moneyBox.addView(autoUploadSwitch)
+        moneyBox.addView(label("연결을 해제하면 자동 저장도 멈춥니다. 보내지 못한 주행은 앱에 쌓아 두었다가 다시 보냅니다.", 10f, Palette.DIM))
+        moneyBox.addView(spacer(8f))
+        moneyBox.addView(label("서버 주소", 11f, Palette.DIM))
+        moneyServerField = editText(ServerAddress.DEFAULT, prefs.moneyServer)
+        moneyBox.addView(moneyServerField)
+        moneyBox.addView(spacer(6f))
+        moneyBox.addView(label("X-Money-Token 직접 입력", 11f, Palette.DIM))
+        moneyBox.addView(actionButton("토큰 붙여넣기", filled = false) { manualToken() })
+        return moneyBox
+    }
+
+    private fun renderMoney() {
+        if (!::moneyStatus.isInitialized) return
+        val linked = CarSync.isLinked(this)
+        val account = CarSync.accountLabel(this)
+        val vehicle = prefs.carVehicleId.takeIf { it > 0 }?.let { "#$it" } ?: "선택 안 함"
+        moneyStatus.text = when {
+            linked && account != null -> "연결됨 · $account · 차량 $vehicle"
+            linked -> "연결됨 · 차량 $vehicle"
+            else -> "연결되지 않음. 가계부에 로그인한 브라우저에서 코드를 한 번 승인하면 됩니다."
+        }
+        moneyStatus.setTextColor(if (linked) Palette.GREEN else Palette.DIM)
+        if (::autoUploadSwitch.isInitialized) autoUploadSwitch.isChecked = prefs.autoUpload
+    }
+
+    private fun startPairing() {
+        if (::moneyServerField.isInitialized) prefs.moneyServer = moneyServerField.text.toString()
+        toast("연결 코드를 받는 중…")
+        runBackground({
+            val pairing = CarSync.beginPairing(this)
+            runOnUiThread {
+                AlertDialog.Builder(this)
+                    .setTitle("가계부 연결")
+                    .setMessage("아래 코드를 가계부에 로그인한 브라우저에서 승인해 주세요.\n\n코드: ${pairing.code}")
+                    .setNegativeButton("닫기", null)
+                    .setPositiveButton("브라우저 열기") { _, _ ->
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pairing.url))) }
+                    }
+                    .show()
+                pollPairing()
+            }
+        }, { renderMoney() })
+    }
+
+    private fun pollPairing() {
+        pairingAttempts = 0
+        handler.postDelayed(object : Runnable {
+            override fun run() {
+                pairingAttempts++
+                if (pairingAttempts > 40) return
+                runBackground({
+                    val result = runCatching { CarSync.pollPairing(this@SettingsActivity) }.getOrDefault("pending")
+                    runOnUiThread {
+                        if (result == "linked") {
+                            toast("가계부에 연결했습니다")
+                            renderMoney()
+                            chooseVehicle()
+                        } else if (pairingAttempts <= 40) {
+                            handler.postDelayed(this, 3000)
+                        }
+                    }
+                })
+            }
+        }, 3000)
+    }
+
+    private fun checkLink() {
+        if (!CarSync.isLinked(this)) {
+            toast("먼저 가계부와 연결해 주세요")
+            return
+        }
+        runBackground({
+            val vehicles = CarSync.vehicles(this)
+            runOnUiThread {
+                toast(if (vehicles.isEmpty()) "연결됐지만 등록된 차량이 없습니다" else "차량 ${vehicles.size}대를 확인했습니다")
+                renderMoney()
+            }
+        })
+    }
+
+    private fun chooseVehicle() {
+        if (!CarSync.isLinked(this)) {
+            toast("먼저 가계부와 연결해 주세요")
+            return
+        }
+        runBackground({
+            val vehicles = CarSync.vehicles(this)
+            runOnUiThread {
+                if (vehicles.isEmpty()) {
+                    createVehicle()
+                    return@runOnUiThread
+                }
+                val labels = vehicles.map { it.name + if (it.plate.isBlank()) "" else " (${it.plate})" }
+                AlertDialog.Builder(this)
+                    .setTitle("차량 선택")
+                    .setItems(labels.toTypedArray()) { _, index ->
+                        CarSync.selectVehicle(this, vehicles[index].id)
+                        toast("${vehicles[index].name}(으)로 선택했습니다")
+                        renderMoney()
+                    }
+                    .setNeutralButton("차량 추가") { _, _ -> createVehicle() }
+                    .setNegativeButton("닫기", null)
+                    .show()
+            }
+        })
+    }
+
+    private fun createVehicle() {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20f), dp(8f), dp(20f), 0)
+        }
+        column.addView(label("차량 이름", 11f, Palette.DIM))
+        val nameField = editText("차량 이름", prefs.vehicleName)
+        column.addView(nameField)
+        column.addView(spacer(6f))
+        column.addView(label("차량 번호 (선택)", 11f, Palette.DIM))
+        val plateField = editText("12가3456", "")
+        column.addView(plateField)
+        AlertDialog.Builder(this)
+            .setTitle("가계부에 차량 등록")
+            .setView(column)
+            .setNegativeButton("취소", null)
+            .setPositiveButton("등록") { _, _ ->
+                runBackground({
+                    val vehicle: CarVehicle = CarSync.createVehicle(this, nameField.text.toString(), plateField.text.toString())
+                    runOnUiThread {
+                        CarSync.selectVehicle(this, vehicle.id)
+                        toast("${vehicle.name} 등록 완료")
+                        renderMoney()
+                    }
+                })
+            }
+            .show()
+    }
+
+    private fun manualToken() {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20f), dp(8f), dp(20f), 0)
+        }
+        column.addView(label("가계부 앱에서 연결한 64자 토큰", 11f, Palette.DIM))
+        val tokenField = editText("64자 hex 토큰", "")
+        tokenField.inputType = android.text.InputType.TYPE_CLASS_TEXT
+        column.addView(tokenField)
+        AlertDialog.Builder(this)
+            .setTitle("토큰 직접 입력")
+            .setView(column)
+            .setNegativeButton("취소", null)
+            .setPositiveButton("저장") { _, _ ->
+                val token = tokenField.text.toString().trim()
+                if (!Regex("[a-f0-9]{64}").matches(token)) {
+                    toast("64자 hex 토큰이 아닙니다")
+                    return@setPositiveButton
+                }
+                prefs.moneySecret = token
+                prefs.moneyToken = token
+                runBackground({
+                    val vehicles = runCatching { CarSync.vehicles(this) }.getOrNull()
+                    runOnUiThread {
+                        toast(if (vehicles == null) "토큰을 확인하지 못했습니다" else "연결을 확인했습니다")
+                        renderMoney()
+                    }
+                })
+            }
+            .show()
+    }
+
+    private fun confirmUnlink() {
+        AlertDialog.Builder(this)
+            .setTitle("가계부 연결 해제")
+            .setMessage("이 기기에서 가계부 차계부를 더 이상 쓰지 않습니다. 가계부에 저장된 기록은 그대로 남습니다.")
+            .setNegativeButton("취소", null)
+            .setPositiveButton("해제") { _, _ ->
+                runBackground({
+                    CarSync.unlink(this)
+                    runOnUiThread {
+                        toast("연결을 해제했습니다")
+                        renderMoney()
+                    }
+                })
+            }
+            .show()
+    }
+
     // ------------------------------------------------------------ actions
 
     private fun save() {
@@ -226,6 +462,8 @@ class SettingsActivity : CarActivity() {
         prefs.displacementCc = displacementField.text.toString().toIntOrNull() ?: 998
         prefs.vehicleName = vehicleField.text.toString().trim().ifBlank { "기아 더 뉴 모닝 (TA) 1.0" }
         prefs.skipAtz = atzSwitch.isChecked
+        if (::moneyServerField.isInitialized) prefs.moneyServer = moneyServerField.text.toString()
+        if (::autoUploadSwitch.isInitialized) prefs.autoUpload = autoUploadSwitch.isChecked
         Vehicle.config(prefs.displacementCc)
     }
 
@@ -257,6 +495,12 @@ class SettingsActivity : CarActivity() {
 
     override fun refresh() {
         updateDiagnostics()
+        renderMoney()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     override fun onVehicleStatus(status: Vehicle.Status) {
