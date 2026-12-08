@@ -36,6 +36,17 @@ object ClusterOdometer {
     }
 
     /**
+     * 마지막 계기판 조회 결과(연결 설정의 진단 정보·RAW 터미널에서 본다).
+     * 세션 로그는 폴링 때문에 금방 밀리므로 따로 남긴다.
+     */
+    @Volatile var lastResult: String = ""
+        private set
+
+    /** 마지막 `22 B0 02` 원본 응답(정리 전 바이트). 오프셋을 맞출 때 쓴다. */
+    @Volatile var lastRawReply: String = ""
+        private set
+
+    /**
      * `ATSH 7C6` → `22 B0 02` → `ATSH 7DF`를 한 묶음으로 보내고, 성공하면 총 주행거리를 돌려준다.
      * 응답이 없거나 `NO DATA`/`?`/오류/타임아웃이면 null. 어떤 경우에도 예외를 밖으로 던지지 않고,
      * 기본 헤더는 복구한 뒤 돌아온다.
@@ -51,9 +62,12 @@ object ClusterOdometer {
             val timeout = minOf(session.config.longTimeoutMs, READ_TIMEOUT_MS)
             val reply = session.command(REQUEST, timeout)
             reading = parse(reply)
+            lastRawReply = summarize(reply)
             if (reading == null) {
-                log.add(RingLog.Kind.INFO, "계기판 총주행거리 응답 없음: ${summarize(reply)}")
+                lastResult = "응답 없음: $lastRawReply"
+                log.add(RingLog.Kind.INFO, "계기판 총주행거리 응답 없음: $lastRawReply")
             } else {
+                lastResult = "${reading.formatted} km (payload[${reading.offset}..${reading.offset + 2}])"
                 log.add(
                     RingLog.Kind.INFO,
                     "계기판 총주행거리 ${reading.formatted} km " +

@@ -195,6 +195,8 @@ class ClusterOdometerTest {
         val text = elm.log.asText()
         assertTrue(text.contains("계기판 총주행거리 응답 없음"))
         assertTrue(text.contains("62B0021122334455667788"))
+        assertTrue(ClusterOdometer.lastResult.contains("응답 없음"))
+        assertTrue(ClusterOdometer.lastRawReply.contains("62B0021122334455667788"))
     }
 
     /** DemoTransport를 감싸 보낸 명령을 기록한다. */

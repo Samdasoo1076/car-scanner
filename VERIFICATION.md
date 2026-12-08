@@ -63,7 +63,7 @@ launchable-activity: name='com.leejimin.carscanner.ui.MainActivity'
 
 - 파일: `work/car-scanner/dist/app-debug.apk` → `downloads/car-scanner-1.1.1.apk`
 - 크기: 940,358 바이트
-- SHA-256: `56b0e7c6d3edba079e88e47cd7051c1d848b4595efc6eefa4303f2ca32422d07`
+- SHA-256: `c50291bffe12cd22f74411cf10dd58e2becc7e470b707a8c3949465e3f729c62`
 
 ## 4. 계기판 총주행거리 (1.1.1)
 
@@ -73,6 +73,7 @@ launchable-activity: name='com.leejimin.carscanner.ui.MainActivity'
 - `Vehicle`은 연결 직후 1회, 이후 60초마다 표준 `A6` → 계기판 순서로 시도하고, 읽은 값을 PID `0xA6`로
   대시보드·모든 센서·차계부 누적 주행거리에 반영합니다. 조회가 실패해도 폴링은 계속 돕니다.
 - RAW 터미널에 `계기판 총주행거리 읽기 (7C6 · 22 B0 02)` 버튼을 추가해 즉시 재시도·로그 확인이 가능합니다.
+- 마지막 조회 결과와 원본 응답(`lastResult`/`lastRawReply`)은 **연결 설정 → 진단 정보**에 남습니다. 세션 로그는 폴링 때문에 몇 초 만에 밀리지만 이 값은 유지됩니다.
 
 ## 5. 가계부 연동 (1.1.0)
 

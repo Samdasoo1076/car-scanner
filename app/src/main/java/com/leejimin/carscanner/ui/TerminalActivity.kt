@@ -11,6 +11,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.leejimin.carscanner.core.ClusterOdometer
 import com.leejimin.carscanner.core.Vehicle
 
 /** Raw AT command console plus the full session log. */
@@ -130,8 +131,8 @@ class TerminalActivity : CarActivity() {
         runBackground({
             val km = Vehicle.readOdometerNow()
             runOnUiThread {
-                toast(if (km == null) "총 주행거리를 읽지 못했습니다 · 위 로그의 계기판 응답을 확인해 주세요"
-                else "총 주행거리 %,d km".format(km))
+                val detail = ClusterOdometer.lastResult.ifBlank { "응답 없음" }
+                toast(if (km == null) "읽지 못했습니다 · $detail" else "총 주행거리 %,d km".format(km))
             }
         }, {
             refreshLog()
