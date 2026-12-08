@@ -82,6 +82,14 @@ class TerminalActivity : CarActivity() {
         }
         body.addView(spacer(10f))
 
+        val odoRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        odoRow.addView(chip("계기판 총주행거리 읽기 (7C6 · 22 B0 02)", Palette.ORANGE, active = false) { readOdometer() })
+        body.addView(odoRow)
+        body.addView(spacer(10f))
+
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actions.addView(actionButton("로그 복사", filled = false) { copyLog() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         actions.addView(hSpacer(8f))
@@ -111,6 +119,22 @@ class TerminalActivity : CarActivity() {
         }, {
             refreshLog()
             input.setText("")
+        })
+    }
+
+    private fun readOdometer() {
+        if (Vehicle.session == null) {
+            toast("먼저 어댑터에 연결하거나 데모 모드를 켜 주세요")
+            return
+        }
+        runBackground({
+            val km = Vehicle.readOdometerNow()
+            runOnUiThread {
+                toast(if (km == null) "총 주행거리를 읽지 못했습니다 · 위 로그의 계기판 응답을 확인해 주세요"
+                else "총 주행거리 %,d km".format(km))
+            }
+        }, {
+            refreshLog()
         })
     }
 

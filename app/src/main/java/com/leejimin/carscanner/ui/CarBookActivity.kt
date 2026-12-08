@@ -345,7 +345,7 @@ class CarBookActivity : CarActivity() {
     private fun odometerDialog() {
         form(
             "누적 주행거리",
-            listOf(Triple("현재 계기판 주행거리 (km)", prefs.odometer()?.toString() ?: "", true))
+            listOf(Triple("현재 계기판 주행거리 (km)", (prefs.odometer() ?: Vehicle.odometerKm)?.toString() ?: "", true))
         ) { values ->
             val km = values[0].toIntOrNull()
             if (km == null || km < 0) {

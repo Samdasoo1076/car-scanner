@@ -92,7 +92,8 @@ class DashboardActivity : CarActivity() {
             "economy" to "순간 연비",
             "load" to "엔진 부하",
             "throttle" to "스로틀",
-            "map" to "MAP"
+            "map" to "MAP",
+            "odometer" to "총 주행거리"
         )))
         container.addView(spacer(8f))
         val sparkCard = card()
@@ -226,6 +227,8 @@ class DashboardActivity : CarActivity() {
         values["load"]?.text = sample.values[0x04]?.let { "%.0f %%".format(it) } ?: "—"
         values["throttle"]?.text = sample.values[0x11]?.let { "%.0f %%".format(it) } ?: "—"
         values["map"]?.text = sample.values[0x0B]?.let { "%.0f kPa".format(it) } ?: "—"
+        values["odometer"]?.text = sample.values[0xA6]?.let { "%,d km".format(it.toLong()) }
+            ?: Vehicle.odometerKm?.let { "%,d km".format(it) } ?: "—"
         if (::sparkline.isInitialized) sparkline.setPoints(Vehicle.history(0x0C))
         if (::chartRpm.isInitialized) {
             chartRpm.setPoints(Vehicle.history(0x0C))

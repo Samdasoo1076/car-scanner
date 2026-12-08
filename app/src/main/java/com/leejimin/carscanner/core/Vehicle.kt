@@ -16,6 +16,12 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 private val CSV_PIDS = listOf(0x0C, 0x0D, 0x04, 0x05, 0x0B, 0x0F, 0x10, 0x11, 0x0E, 0x06, 0x07, 0x2F)
 
+/** 총 주행거리를 다시 묻는 간격. 계기판 조회는 AT 3개를 쓰므로 자주 보내지 않는다. */
+private const val ODOMETER_REFRESH_MS = 60_000L
+
+/** 계기판이 계속 답하지 않을 때의 최대 간격(5분). */
+private const val ODOMETER_MAX_INTERVAL_MS = 300_000L
+
 /**
  * The live vehicle: one adapter session, one polling thread, one set of listeners.
  *
@@ -84,6 +90,17 @@ object Vehicle {
         private set
 
     @Volatile var session: Elm327Session? = null
+        private set
+
+    /**
+     * 총 주행거리(km). 표준 `01 A6`가 되면 그 값을, 안 되면 계기판(`7C6` · `22 B0 02`) 값을 쓴다.
+     * 모든 화면은 이 값을 PID `0xA6` 자리(주행 거리계)에 실어 보여 준다.
+     */
+    @Volatile var odometerKm: Int? = null
+        private set
+
+    /** 총 주행거리를 어디서 읽었는지. "표준 A6" 또는 "계기판 7C6". */
+    @Volatile var odometerSource: String = ""
         private set
 
     val trip = TripComputer()
@@ -175,6 +192,8 @@ object Vehicle {
                 dispatchStatus()
                 trip.reset()
                 health.reset()
+                odometerKm = null
+                odometerSource = ""
                 lastQueuedTripStart = -1L
                 lastSampleAt = SystemClock.elapsedRealtime()
                 running = true
@@ -284,6 +303,8 @@ object Vehicle {
         var rotateIndex = 0
         var cycle = 0
         var monitor = initialMonitor
+        var lastOdometerAt = 0L
+        var odoInterval = ODOMETER_REFRESH_MS
         lastSampleAt = SystemClock.elapsedRealtime()
 
         while (running && generation == myGeneration) {
@@ -309,6 +330,15 @@ object Vehicle {
                     val value = elm.readPid(pid) ?: continue
                     readings[pid] = value
                     added++
+                }
+                // 총 주행거리는 1분에 한 번만 묻고(실패하면 간격을 늘림), 값은 latest에 남아 계속 보인다.
+                val odoClock = SystemClock.elapsedRealtime()
+                if (odoClock - lastOdometerAt >= odoInterval) {
+                    lastOdometerAt = odoClock
+                    val attempt = refreshOdometer(elm, supported)
+                    odoInterval = if (attempt.fresh) ODOMETER_REFRESH_MS
+                    else (odoInterval * 2).coerceAtMost(ODOMETER_MAX_INTERVAL_MS)
+                    attempt.value?.let { readings[0xA6] = it }
                 }
                 if (cycle % 25 == 0) {
                     elm.readVoltage()?.let {
@@ -342,6 +372,50 @@ object Vehicle {
                 try { Thread.sleep(wait) } catch (_: InterruptedException) { return }
             }
         }
+    }
+
+    /** 한 번의 총 주행거리 조회 결과. fresh 가 false 면 새로 읽지 못해 마지막 값을 돌려준 것이다. */
+    private data class OdometerAttempt(val value: Double?, val fresh: Boolean)
+
+    /**
+     * 총 주행거리 갱신. 표준 `01 A6`가 응답하면 그대로 쓰고, 없으면 현대/기아 계기판(`7C6`)에
+     * `22 B0 02`를 묻는다. 둘 다 안 되면 마지막으로 확인한 값을 그대로 둔다.
+     * 실패해도 예외를 던지지 않으므로 센서 폴링은 계속 돈다.
+     */
+    private fun refreshOdometer(elm: Elm327Session, supported: Set<Int>): OdometerAttempt {
+        if (0xA6 in supported) {
+            val standard = try { elm.readPid(0xA6) } catch (_: Exception) { null }
+            if (standard != null && standard >= 0.0) {
+                publishOdometer(standard.toInt(), "표준 A6")
+                return OdometerAttempt(standard, fresh = true)
+            }
+        }
+        val cluster = try { ClusterOdometer.read(elm) } catch (_: Exception) { null }
+        if (cluster != null) {
+            publishOdometer(cluster.km, "계기판 7C6")
+            return OdometerAttempt(cluster.km.toDouble(), fresh = true)
+        }
+        return OdometerAttempt(odometerKm?.toDouble(), fresh = false)
+    }
+
+    private fun publishOdometer(km: Int, source: String) {
+        odometerKm = km
+        odometerSource = source
+        // 데모 주행거리는 실제 기록(차계부)에 남기지 않는다.
+        if (status.demo) return
+        val context = appContext ?: return
+        try {
+            val prefs = Prefs(context)
+            if (km > prefs.odometerBase) prefs.odometerBase = km
+        } catch (_: Exception) {
+        }
+    }
+
+    /** RAW 터미널·화면에서 총 주행거리를 바로 한 번 읽어 본다. 폴링과 같은 명령 잠금을 쓴다. */
+    fun readOdometerNow(): Int? {
+        val elm = session ?: return odometerKm
+        val attempt = try { refreshOdometer(elm, elm.supportedPids) } catch (_: Exception) { null }
+        return attempt?.value?.toInt() ?: odometerKm
     }
 
     private fun buildSample(readings: Map<Int, Double>, now: Long, monitor: MonitorStatus.Report?): Sample {

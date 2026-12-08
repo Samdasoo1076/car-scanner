@@ -17,6 +17,12 @@ class DemoVehicle(@Suppress("UNUSED_PARAMETER") seed: Long = 20160601L) {
 
     private val vin = "KNAB2511BGT123456"
 
+    /** 현재 ELM327 헤더(ATSH). 계기판 클러스터는 7C6으로 물어야만 답한다. */
+    @Volatile private var header: String = "7DF"
+
+    /** 2016 모닝 계기판에 들어 있는 총 주행거리(km). */
+    private val odometerKm = 92_810
+
     private val confirmed = listOf("P0133", "P0171")
     private val pending = listOf("P0300")
     private val permanent = listOf("P0420")
@@ -31,6 +37,7 @@ class DemoVehicle(@Suppress("UNUSED_PARAMETER") seed: Long = 20160601L) {
     fun reset() {
         startedNanos = System.nanoTime()
         cleared = false
+        header = "7DF"
     }
 
     fun supportedPids(): Set<Int> = LinkedHashSet<Int>().apply {
@@ -126,6 +133,7 @@ class DemoVehicle(@Suppress("UNUSED_PARAMETER") seed: Long = 20160601L) {
         }
         if (cmd.startsWith("02")) return freezeFrame(cmd, t)
         if (cmd.startsWith("09")) return vinBlock(cmd)
+        if (cmd.startsWith("22")) return clusterBlock(cmd)
 
         if (cmd.length < 4 || !cmd.startsWith("01")) return "?"
         val pid = cmd.substring(2, 4).toIntOrNull(16) ?: return "?"
@@ -136,15 +144,22 @@ class DemoVehicle(@Suppress("UNUSED_PARAMETER") seed: Long = 20160601L) {
         }
     }
 
-    private fun respondAt(cmd: String): String = when {
-        cmd == "ATZ" || cmd == "ATI" -> "ELM327 v1.5"
-        cmd == "ATRV" -> "14.1V"
-        cmd == "ATDPN" -> "A6"
-        cmd == "ATDP" -> "AUTO, ISO 15765-4 (CAN 11/500)"
-        cmd == "AT@1" -> "OBDII TO RS232 INTERPRETER"
-        cmd == "ATE0" || cmd == "ATL0" || cmd == "ATS0" || cmd == "ATH0" || cmd == "ATAT1" || cmd == "ATAT0" ||
-            cmd == "ATSP0" || cmd == "ATSP0 " || cmd == "ATAL" || cmd == "ATST62" -> "OK"
-        else -> "?"
+    private fun respondAt(cmd: String): String {
+        if (cmd.startsWith("ATSH")) {
+            header = cmd.removePrefix("ATSH").trim()
+            return "OK"
+        }
+        return when {
+            cmd == "ATZ" || cmd == "ATI" -> "ELM327 v1.5"
+            cmd == "ATRV" -> "14.1V"
+            cmd == "ATDPN" -> "A6"
+            cmd == "ATDP" -> "AUTO, ISO 15765-4 (CAN 11/500)"
+            cmd == "AT@1" -> "OBDII TO RS232 INTERPRETER"
+            cmd == "ATE0" || cmd == "ATL0" || cmd == "ATS0" || cmd == "ATH0" || cmd == "ATAT1" || cmd == "ATAT0" ||
+                cmd == "ATSP0" || cmd == "ATSP0 " || cmd == "ATAL" || cmd == "ATST62" || cmd == "ATD" ||
+                cmd == "ATPC" -> "OK"
+            else -> "?"
+        }
     }
 
     private fun dtcBlock(header: Int, codes: List<String>): String {
@@ -179,13 +194,24 @@ class DemoVehicle(@Suppress("UNUSED_PARAMETER") seed: Long = 20160601L) {
         return "42 " + hex2(pid) + " 00 " + Hex.fromBytes(data)
     }
 
-    private fun vinBlock(cmd: String): String {
-        if (!cmd.startsWith("0902")) return "?"
-        val payload = ArrayList<Int>()
-        payload.add(0x49); payload.add(0x02); payload.add(0x01)
-        for (c in vin) payload.add(c.code)
-        val length = payload.size
+    /** 현대/기아 계기판(7C6) 총 주행거리 조회 `22 B0 02`. 다른 헤더로 물으면 `NO DATA`. */
+    private fun clusterBlock(cmd: String): String {
+        if (cmd != "22B002") return "NODATA"
+        if (header != "7C6") return "NODATA"
+        val payload = IntArray(15)
+        payload[0] = 0x62; payload[1] = 0xB0; payload[2] = 0x02
+        payload[3] = 0x60
+        payload[8] = 0xB7
+        payload[9] = (odometerKm shr 16) and 0xFF
+        payload[10] = (odometerKm shr 8) and 0xFF
+        payload[11] = odometerKm and 0xFF
+        return isoFrames(payload)
+    }
+
+    /** ISO-TP 멀티프레임을 ELM327 출력 형태(`10 0F …` / `21 …`)로 만든다. */
+    private fun isoFrames(payload: IntArray): String {
         val out = StringBuilder()
+        val length = payload.size
         out.append(hex2(0x10 or ((length shr 8) and 0x0F))).append(' ').append(hex2(length and 0xFF))
         var index = 0
         var take = 6
@@ -202,6 +228,14 @@ class DemoVehicle(@Suppress("UNUSED_PARAMETER") seed: Long = 20160601L) {
             frame++
         }
         return out.toString()
+    }
+
+    private fun vinBlock(cmd: String): String {
+        if (!cmd.startsWith("0902")) return "?"
+        val payload = ArrayList<Int>()
+        payload.add(0x49); payload.add(0x02); payload.add(0x01)
+        for (c in vin) payload.add(c.code)
+        return isoFrames(payload.toIntArray())
     }
 
     private fun pidLine(pid: Int, d: Drive, t: Double): String {

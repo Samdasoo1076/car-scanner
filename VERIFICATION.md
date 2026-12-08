@@ -1,4 +1,4 @@
-# 검증 기록 — Car Scanner 1.1.0
+# 검증 기록 — Car Scanner 1.1.1
 
 빌드 환경: Linux 컨테이너, JDK 17.0.21.1+2, Android SDK Platform 35, build-tools 35.0.0,
 Kotlin 컴파일러 2.0.21 (`work/airpods-battery/.tools` 공유). 실기기·에뮬레이터·차량 ECU 없음.
@@ -13,16 +13,22 @@ python3 scripts/build-apk.py
 4/6 Convert application to DEX
 5/6 Align and sign APK
 6/6 Verify APK
-Created /workspace/work/car-scanner/dist/app-debug.apk (936262 bytes)
+Created /workspace/work/car-scanner/dist/app-debug.apk (940358 bytes)
 ```
+
+저장소에 Gradle wrapper(`gradlew`)가 없고 이 컨테이너에는 Gradle 배포본이 없어
+`./gradlew testDebugUnitTest assembleDebug`는 실행할 수 없습니다. 대신 저장소의 기준 빌더인
+`scripts/build-apk.py`가 **같은 소스**(`app/src/main`, `app/src/test`)를 Kotlin 2.0.21로 컴파일하고
+같은 JUnit 4.13.2 테스트를 실행한 뒤 DEX·정렬·서명까지 수행합니다(결과 APK는 Gradle debug APK와 동일 구성).
 
 ## 2. 단위 테스트 (JUnit 4.13.2)
 
 ```
 JUnit version 4.13.2
-...............................................................................
-Time: 4.04
-OK (94 tests)
+..............................................................................................................
+Time: 5.496
+
+OK (110 tests)
 ```
 
 | 테스트 클래스 | 검증 내용 |
@@ -33,6 +39,7 @@ OK (94 tests)
 | `DemoSessionTest` (13) | 데모 ELM327 AT 응답, 광고 PID와 실제 응답 일치, 모든 광고 PID 디코딩, 프리즈 프레임 스냅샷, 멀티프레임 VIN, Mode 04 후 코드/MIL 소거, 세션 초기화·PID·DTC·VIN·프리즈 통합, 에코/NUL/`?`를 뿜는 클론에서도 초기화 성공, `SEARCHING...` 뒤 늦게 오는 응답과 180 ms 간격 ISO-TP 프레임 대기 |
 | `CarSyncTest` (13) | JSON 인코더·파서 왕복/이스케이프/뒤따르는 문자 거부, 주행 스냅샷(평균 속도·평균 연비·누적 주행거리·1줄 요약·짧은 주행), 서버 전송 본문과 되읽기, 배터리 최저/충전 전압·냉각수·MIL·DTC 누적과 초기화, 로컬 대기열 중복 방지·한도·재시도 포기·깨진 저장값, 차계부 응답 해석(금액 문자열·소모품 상태), 서버 주소 정규화 |
 | `DrivingLoopTest` (9) | 46초 주행 루프의 공회전/가속/정속/제동 속도 구간, 냉각수 워밍업, MAF·연비 현실성, UI가 쓰는 필수 PID 존재, 헤더 바이트(0x43)가 데이터에 섞인 DTC 응답이 잘리지 않음 |
+| `ClusterOdometerTest` (16, 1.1.1 신규) | `62 B0 02` 싱글프레임·ISO-TP 멀티프레임·`ATH1` 헤더 붙은 응답·`0:`/`1:` 줄 번호 파싱(Kona 92,810 km / Picanto 9,833 km), `NO DATA`·`?`·`BUFFER FULL`·빈 응답·범위 밖(FF FF FF, 0 km) 거부, 기본 오프셋 실패 시 인접 오프셋(4~8) 대체, `ATSH 7C6` → `22 B0 02` → `ATSH 7DF` 전송 순서, `NO DATA`/타임아웃 뒤에도 헤더 복구, 클론이 `ATSH`를 거절하면 조회·복구를 보내지 않음, 연결 끊김에서 예외 없이 null, 데모 차량은 7C6에서만 응답하고 실제 조회 경로로 92,810 km, 실패 시 원본 응답이 세션 로그에 남음 |
 
 실행 로그: `build/apk/unit-tests.txt`
 
@@ -41,44 +48,33 @@ OK (94 tests)
 ```
 $ apksigner verify --verbose --print-certs dist/app-debug.apk
 Verifies
-Verified using v1 scheme (JAR signing): false
 Verified using v2 scheme (APK Signature Scheme v2): true
 Verified using v3 scheme (APK Signature Scheme v3): true
 Number of signers: 1
 Signer #1 certificate DN: CN=Android Debug, O=Android, C=US
-Signer #1 certificate SHA-256 digest: da5b289628df34ec66c9cbb3fad5ea6d16c68e0a41f27fde6c28548ff618a145
 ```
 
 ```
-$ zipalign -c -v 4 dist/app-debug.apk
-... 870739 META-INF/MANIFEST.MF (OK - compressed)
-Verification succesful
-```
-
-```
-package: name='com.leejimin.carscanner' versionCode='1' versionName='1.0.0'
+package: name='com.leejimin.carscanner' versionCode='3' versionName='1.1.1'
 sdkVersion:'26'  targetSdkVersion:'35'
 application-label:'Car Scanner'
 launchable-activity: name='com.leejimin.carscanner.ui.MainActivity'
-uses-permission: BLUETOOTH(max 30), BLUETOOTH_ADMIN(max 30), ACCESS_FINE_LOCATION(max 30),
-                 BLUETOOTH_SCAN, BLUETOOTH_CONNECT, INTERNET, ACCESS_NETWORK_STATE
 ```
 
-- 파일: `work/car-scanner/dist/app-debug.apk` → `downloads/car-scanner-1.0.0.apk`
-- 크기: 883,014 바이트
-- SHA-256: `9fe203b218a8fb35380a331dad7b4e40db42447902e6af20f140bd2e0b3cdad0`
+- 파일: `work/car-scanner/dist/app-debug.apk` → `downloads/car-scanner-1.1.1.apk`
+- 크기: 940,358 바이트
+- SHA-256: `56b0e7c6d3edba079e88e47cd7051c1d848b4595efc6eefa4303f2ca32422d07`
 
-## 4. 코드 수준 확인
+## 4. 계기판 총주행거리 (1.1.1)
 
-- 외부 AAR/Gradle 의존성 0개: `app/build.gradle.kts`의 유일한 의존성은 JUnit(테스트 전용).
-  DEX에는 `kotlin-stdlib`과 앱 클래스만 포함됩니다.
-- `compileSdk 35`/`minSdk 26` 심볼 확인: API 29+ `MediaStore.Downloads`, API 33+ BLE API는
-  `Build.VERSION.SDK_INT` 분기 안에서만 호출.
-- 블루투스 권한: Android 12+ `BLUETOOTH_SCAN`/`CONNECT`, 11 이하 `BLUETOOTH`/`ADMIN`/
-  `ACCESS_FINE_LOCATION`을 매니페스트와 런타임 요청 양쪽에 반영.
-- 송수신 로그: `RingLog`(400개)에 TX/RX/INFO/ERROR 저장, 터미널 화면에서 실시간 표시·복사.
+- `ClusterOdometer`가 `ATSH 7C6` → `22 B0 02` → `ATSH 7DF`를 `Elm327Session.exclusive`(명령 잠금) 안에서
+  한 묶음으로 보냅니다. 폴링 스레드가 명령 사이에 끼어들어 7C6 헤더로 `01 xx` 센서를 읽는 일이 없습니다.
+- 헤더 복구는 `finally`에서 실행되며, `ATSH 7DF`가 두 번 거절되면 `ATD` + `ATE0/ATL0/ATS0/ATH0` 재적용까지 합니다.
+- `Vehicle`은 연결 직후 1회, 이후 60초마다 표준 `A6` → 계기판 순서로 시도하고, 읽은 값을 PID `0xA6`로
+  대시보드·모든 센서·차계부 누적 주행거리에 반영합니다. 조회가 실패해도 폴링은 계속 돕니다.
+- RAW 터미널에 `계기판 총주행거리 읽기 (7C6 · 22 B0 02)` 버튼을 추가해 즉시 재시도·로그 확인이 가능합니다.
 
-## 4. 가계부 연동 (1.1.0)
+## 5. 가계부 연동 (1.1.0)
 
 - 서버 API는 `money-app` 저장소의 `server/mobile/car-api.php`·`car-logic.php`이며, `php -l` 15개 파일 통과,
   순수 계산 단위시험 `php tests/test-car-logic.php` 52건 통과를 따로 기록했습니다.
@@ -86,18 +82,21 @@ uses-permission: BLUETOOTH(max 30), BLUETOOTH_ADMIN(max 30), ACCESS_FINE_LOCATIO
 - 실제 `money.leejimin.kr`에 대한 연결 코드 승인·주행 전송은 이 빌드 환경에서 실행하지 못했습니다
   (서버에 차량 API를 배포한 뒤 실기기에서 확인해야 합니다).
 
-## 5. 미검증 / 제한 (정직한 보고)
+## 6. 미검증 / 제한 (정직한 보고)
 
 1. **실차 ECU 연동 미검증** — 실제 차량과 ELM327 하드웨어가 없어 Classic SPP 연결, 프로토콜 자동
    탐색, 실제 PID 응답 속도는 확인하지 못했습니다. 프로토콜·파서·세션은 데모 어댑터와
    "에코/NUL/`?`를 뿜는 클론" 시뮬레이터로만 검증했습니다.
-2. **UI 런타임 미검증** — 에뮬레이터/실기기가 없어 화면 렌더링과 터치 동작을 직접 실행해 보지
+2. **2016 모닝 계기판 응답 형식 미확인** — `7C6` · `22 B0 02` 규격과 오프셋(6~8, 24비트 big-endian)은
+   공개 사례(Kona/Niro, Picanto)를 근거로 구현했습니다. 이 차에서 실제로 그 응답이 오는지, 오프셋이 같은지는
+   차량에서 직접 확인해야 합니다. 응답이 다르면 RAW 터미널 로그의 원본 바이트로 오프셋을 맞출 수 있습니다.
+3. **UI 런타임 미검증** — 에뮬레이터/실기기가 없어 화면 렌더링과 터치 동작을 직접 실행해 보지
    못했습니다. 컴파일·DEX 변환·서명은 통과했습니다.
-3. **BLE/Wi-Fi 어댑터** — 코드 경로만 구현했고 실제 기기로 시험하지 못했습니다.
-4. **CSV 내보내기** — Android 10+ MediaStore 경로는 코드 검토만 했고 실기기에서 쓰기/공유를
+4. **BLE/Wi-Fi 어댑터** — 코드 경로만 구현했고 실제 기기로 시험하지 못했습니다.
+5. **CSV 내보내기** — Android 10+ MediaStore 경로는 코드 검토만 했고 실기기에서 쓰기/공유를
    확인하지 못했습니다 (Android 8~9는 앱 전용 폴더).
-5. **가계부 연동** — 서버 배포 전에는 차계부 화면이 "불러오지 못했습니다"로 표시됩니다. 연결 코드 승인,
+6. **가계부 연동** — 서버 배포 전에는 차계부 화면이 "불러오지 못했습니다"로 표시됩니다. 연결 코드 승인,
    주행 전송, 대기열 재전송은 실기기·실서버로 확인하지 못했습니다. 네트워크 오류 시 재시도 규칙만
    단위시험으로 검증했습니다.
-6. **연비/출력** — 정상 연소(λ=1), 기본 체적효율 0.85, BSFC 227 g/hp·h 가정의 계산값입니다.
+7. **연비/출력** — 정상 연소(λ=1), 기본 체적효율 0.85, BSFC 227 g/hp·h 가정의 계산값입니다.
    실제 ECU 분사량과는 차이가 있을 수 있습니다.

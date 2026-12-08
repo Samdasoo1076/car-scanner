@@ -103,6 +103,13 @@ class Elm327Session(
         }
     }
 
+    /**
+     * 여러 명령을 끊김 없이 보낼 때 쓴다(예: 계기판 헤더 `7C6` 전환 → 조회 → `7DF` 복구).
+     * 잠금은 재진입 가능하므로 안에서 [command]를 그대로 부를 수 있고, 폴링 스레드가
+     * 명령 사이에 끼어들어 엉뚱한 헤더로 센서를 읽는 일을 막는다.
+     */
+    fun <T> exclusive(block: () -> T): T = synchronized(lock) { block() }
+
     private fun readReply(timeoutMs: Long): String {
         val deadline = System.currentTimeMillis() + timeoutMs
         val buffer = ByteArrayOutputStream()

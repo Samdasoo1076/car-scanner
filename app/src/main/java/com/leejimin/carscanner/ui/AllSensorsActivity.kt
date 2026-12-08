@@ -39,31 +39,42 @@ class AllSensorsActivity : CarActivity() {
             list.addView(label("이 차량은 지원 PID를 보고하지 않았습니다", 13f, Palette.DIM))
         }
         for (pid in supported) {
-            val def = PidRegistry.def(pid)
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(4f), dp(9f), dp(4f), dp(9f))
-                isClickable = true
-                setOnClickListener { showChart(pid) }
-            }
-            val nameBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            nameBox.addView(label(def?.name ?: "PID 0x%02X".format(pid), 13f, Palette.TEXT))
-            nameBox.addView(label("PID 0x%02X · %s".format(pid, def?.group ?: "기타"), 10f, Palette.DIM))
-            row.addView(nameBox, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            val value = label("—", 14f, Palette.ACCENT, bold = true)
-            value.gravity = Gravity.END
-            row.addView(value)
-            rows[pid] = value
-            list.addView(row)
-            list.addView(android.view.View(this).apply {
-                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(1f))
-                setBackgroundColor(0x14FFFFFF)
-            })
+            addRow(list, pid)
+        }
+        // 표준 A6를 광고하지 않는 차(2016 모닝 등)는 계기판(7C6) 주행거리를 따로 보여 준다.
+        if (0xA6 !in supported) {
+            addRow(list, 0xA6)
         }
         body.addView(list)
         body.addView(spacer(10f))
-        body.addView(label("실시간 데이터 화면보다 느린 주기로 전체 PID를 순환 조회합니다.", 11f, Palette.DIM))
+        body.addView(label("실시간 데이터 화면보다 느린 주기로 짧은 PID를 순환 조회합니다. 총 주행거리는 표준 A6가 없을 때 계기판(7C6)에서 1분에 한 번 읽습니다.", 11f, Palette.DIM))
+    }
+
+    private fun addRow(list: LinearLayout, pid: Int) {
+        val def = PidRegistry.def(pid)
+        val fromCluster = pid == 0xA6 && pid !in supported
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4f), dp(9f), dp(4f), dp(9f))
+            isClickable = true
+            setOnClickListener { showChart(pid) }
+        }
+        val nameBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        nameBox.addView(label(def?.name ?: "PID 0x%02X".format(pid), 13f, Palette.TEXT))
+        val subtitle = if (fromCluster) "PID 0x%02X · 계기판 7C6 (22 B0 02)".format(pid)
+        else "PID 0x%02X · %s".format(pid, def?.group ?: "기타")
+        nameBox.addView(label(subtitle, 10f, Palette.DIM))
+        row.addView(nameBox, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val value = label("—", 14f, Palette.ACCENT, bold = true)
+        value.gravity = Gravity.END
+        row.addView(value)
+        rows[pid] = value
+        list.addView(row)
+        list.addView(android.view.View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(1f))
+            setBackgroundColor(0x14FFFFFF)
+        })
     }
 
     override fun onResume() {
@@ -106,6 +117,16 @@ class AllSensorsActivity : CarActivity() {
                 }
             }
         }, "all-sensors").also { it.isDaemon = true; it.start() }
+    }
+
+    /** 총 주행거리(0xA6)는 폴링 엔진이 계기판에서 읽어 오므로 그 값을 그대로 받아 쓴다. */
+    override fun onVehicleSample(sample: Vehicle.Sample) {
+        if (0xA6 in supported) return
+        val value = sample.values[0xA6] ?: return
+        val view = rows[0xA6] ?: return
+        val source = Vehicle.odometerSource
+        view.text = "%,d km".format(value.toLong()) + if (source.isBlank()) "" else " · $source"
+        latestValues[0xA6] = value
     }
 
     private fun record(pid: Int, value: Double) {
