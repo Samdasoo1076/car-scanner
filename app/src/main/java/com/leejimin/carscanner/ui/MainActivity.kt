@@ -28,6 +28,8 @@ class MainActivity : CarActivity() {
     private lateinit var connectButton: android.widget.TextView
     private lateinit var demoButton: android.widget.TextView
     private lateinit var footer: android.widget.TextView
+    /** 알림 권한을 묻는 동안 잠시 멈춰 둔 연결 동작. */
+    private var pendingAction: (() -> Unit)? = null
 
     override fun onCreateScreen() {
         prefs = Prefs(this)
@@ -35,7 +37,7 @@ class MainActivity : CarActivity() {
         body.addView(spacer(14f))
         body.addView(buildGrid())
         body.addView(spacer(14f))
-        footer = label("버전 1.1.0 · ELM327 v1.5/v2.1 호환 · 실차 연결 전에는 데모 모드로 모든 화면을 확인할 수 있습니다", 11f, Palette.DIM)
+        footer = label("버전 1.1.2 · ELM327 v1.5/v2.1 호환 · 연결하면 백그라운드 연결 유지 알림이 뜨고, 실차 연결 전에는 데모 모드로 모든 화면을 확인할 수 있습니다", 11f, Palette.DIM)
         footer.gravity = Gravity.CENTER
         body.addView(footer)
         refresh()
@@ -175,6 +177,24 @@ class MainActivity : CarActivity() {
             requestPermissions(missing.toTypedArray(), REQUEST_BLUETOOTH)
             return
         }
+        ensureNotifications { connectNow() }
+    }
+
+    /**
+     * 연결 유지 알림 권한(Android 13+)을 연결하는 김에 한 번 묻는다.
+     * 거부해도 연결과 백그라운드 유지는 그대로 진행되고, 알림만 보이지 않는다.
+     */
+    private fun ensureNotifications(action: () -> Unit) {
+        val missing = Permissions.missingNotifications(this)
+        if (missing.isEmpty()) {
+            action()
+            return
+        }
+        pendingAction = action
+        requestPermissions(missing.toTypedArray(), REQUEST_NOTIFICATIONS)
+    }
+
+    private fun connectNow() {
         val spec = prefs.spec()
         if (spec.kind == TransportKind.CLASSIC || spec.kind == TransportKind.BLE) {
             if (spec.address.isBlank()) {
@@ -191,8 +211,10 @@ class MainActivity : CarActivity() {
         if (Vehicle.status.demo && Vehicle.status.phase == Vehicle.Phase.READY) {
             Vehicle.disconnect()
         } else {
-            Vehicle.config(prefs.displacementCc)
-            Vehicle.connect(this, TransportSpec(TransportKind.DEMO))
+            ensureNotifications {
+                Vehicle.config(prefs.displacementCc)
+                Vehicle.connect(this, TransportSpec(TransportKind.DEMO))
+            }
         }
     }
 
@@ -205,9 +227,19 @@ class MainActivity : CarActivity() {
                 toast("블루투스 권한을 허용해야 어댑터에 연결할 수 있습니다")
             }
         }
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            // 허용·거부 어느 쪽이든 연결은 그대로 진행한다.
+            if (grantResults.isEmpty() || grantResults.any { it != PackageManager.PERMISSION_GRANTED }) {
+                toast("알림을 허용하지 않아 상단 표시는 나오지 않습니다. 연결 유지는 계속 동작합니다")
+            }
+            val action = pendingAction
+            pendingAction = null
+            action?.invoke()
+        }
     }
 
     companion object {
         private const val REQUEST_BLUETOOTH = 1001
+        private const val REQUEST_NOTIFICATIONS = 1002
     }
 }

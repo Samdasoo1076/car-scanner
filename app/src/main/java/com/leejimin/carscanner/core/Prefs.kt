@@ -84,6 +84,14 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("car_auto_upload", true)
         set(value) { sp.edit().putBoolean("car_auto_upload", value).apply() }
 
+    /**
+     * 연결 유지(포그라운드 서비스 + 상단 알림).
+     * 기본값은 켬 — 차에서 T맵을 보는 동안 연결이 끊기는 문제를 막는 기능이다.
+     */
+    var keepAlive: Boolean
+        get() = sp.getBoolean("keep_alive", true)
+        set(value) { sp.edit().putBoolean("keep_alive", value).apply() }
+
     /** 마지막으로 확인한 누적 주행거리. -1이면 아직 모른다. */
     var odometerBase: Int
         get() = sp.getInt("odometer_base", -1)

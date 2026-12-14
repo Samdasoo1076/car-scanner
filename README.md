@@ -6,10 +6,10 @@ Car Scanner ELM OBD2의 **공개된 화면 구성과 기능**만 참고했고, �
 (상용 앱의 APK/바이너리는 사용하지 않았습니다).
 
 - 패키지: `com.leejimin.carscanner`
-- 버전: `1.1.1` (versionCode 3)
+- 버전: `1.1.2` (versionCode 4)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 순수 Android SDK + Kotlin stdlib (AndroidX·AAR·Gradle 의존성 없음)
-- APK: [Releases v1.1.1](https://github.com/Samdasoo1076/car-scanner/releases/tag/v1.1.1) 의 `car-scanner-1.1.1.apk`
+- APK: [Releases v1.1.2](https://github.com/Samdasoo1076/car-scanner/releases/tag/v1.1.2) 의 `car-scanner-1.1.2.apk`
   (빌드 산출물 `dist/`, 서명 키 `keystore/`, 빌드 도구 `.tools/`는 저장소에 올리지 않습니다)
 
 ## 화면
@@ -27,7 +27,7 @@ Car Scanner ELM OBD2의 **공개된 화면 구성과 기능**만 참고했고, �
 | 주행 통계 | 주행 시간·거리·평균/최고 속도·최고 RPM·평균 연비·소모 연료, 트립 초기화 |
 | HUD | 좌우 반전(앞유리 반사), 대형 속도, RPM 바, 냉각수·전압, MIL 경고 |
 | 차계부 · 유지비 | 가계부에 저장된 차량 유지비(월/연/6개월), 실연비(km/L)·원/km, 주유 기록, 소모품 교체 임박, 최근 주행·차량 컨디션. 주유·교체·누적 주행거리 입력 |
-| 연결 설정 | Classic/BLE/Wi-Fi/데모 선택, 페어링 기기 목록, ATZ 생략, 명령 간격, 배기량, 차량 이름, 진단 정보, 가계부 연결·차량 선택·자동 저장 |
+| 연결 설정 | Classic/BLE/Wi-Fi/데모 선택, 페어링 기기 목록, ATZ 생략, 백그라운드 연결 유지, 명령 간격, 배기량, 차량 이름, 진단 정보, 가계부 연결·차량 선택·자동 저장 |
 | RAW 터미널 | AT 명령 직접 전송, Quick 명령, **계기판 총주행거리 읽기(7C6 · 22 B0 02)**, 세션 로그 전체 보기/복사/지우기 |
 
 ## 데모 모드
@@ -39,6 +39,27 @@ Car Scanner ELM OBD2의 **공개된 화면 구성과 기능**만 참고했고, �
 - 확정 코드 2건(P0133, P0171), 대기(P0300), 영구(P0420), 프리즈 프레임, VIN `KNAB2511BGT123456`
 - 배출가스 모니터: MIL 점등, 촉매 PASS / 증발가스 INC / O2 히터 INC
 - Mode 04를 보내면 코드·프리즈 프레임·MIL이 실제처럼 지워집니다 (재연결하면 복원)
+
+## 백그라운드 연결 유지 (v1.1.2)
+
+차에 연결한 채 T맵 같은 내비게이션을 보면 앱 화면이 뒤로 가면서 폴링이 멈추고, ELM327이 절전에
+들어 연결이 끊기곤 했습니다. 1.1.2부터는 연결을 시작하면 포그라운드 서비스
+(`VehicleKeepAliveService`, `foregroundServiceType="connectedDevice"`)가 함께 뜹니다.
+
+- 앱이 백그라운드여도 **RPM · 속도 · 냉각수(+연비 계산용 MAP/MAF/흡기온)** 를 0.9초 주기로 계속 읽어
+  연결과 주행 기록(거리·실연비·냉각수 최고 온도·배터리 전압)을 이어 갑니다.
+  전압(AT RV)은 5초마다, 총 주행거리는 기존처럼 60초(실패하면 최대 5분) 간격으로 확인합니다.
+- 상단 알림에는 운전 중 필요한 두 값만 한 줄로 보입니다 —
+  `1,850 RPM · 14.1V` (아직 값이 없으면 `-- RPM · --V`). 갱신은 최대 1초에 한 번입니다.
+- 알림을 누르면 앱이 열리고, 알림의 **[연결 끊기]** 로 바로 정리할 수 있습니다.
+- 연결이 끊기거나(`IDLE`/`ERROR`) 홈에서 [해제]를 누르면 서비스가 스스로 내려갑니다.
+- 시동을 끄고 내린 뒤 어댑터가 2분 동안 아무 응답도 하지 않으면, 그때까지의 주행을 저장하고
+  서비스를 정리합니다(알림만 남지 않게).
+- 알림 채널은 `IMPORTANCE_LOW`(무음·무진동·배지 없음)이고, `POST_NOTIFICATIONS`를 거부해도
+  연결과 백그라운드 유지는 그대로 동작합니다(알림만 보이지 않음).
+  Android 13+에서는 연결할 때 알림 권한을 한 번 묻습니다.
+- **연결 설정 → 고급 설정 → 백그라운드 연결 유지**로 끄고 켤 수 있습니다(기본 켬).
+  끄면 예전처럼 화면이 보이지 않고 CSV 녹화도 안 할 때 폴링을 멈춥니다.
 
 ## 실차 연결 순서
 
@@ -99,6 +120,8 @@ app/src/main/java/com/leejimin/carscanner/
     Transport.kt            # Classic SPP(+리플렉션 폴백), BLE UART, Wi-Fi TCP, 데모
     DemoVehicle.kt          # 모닝 1.0 주행 시뮬레이터
     Prefs.kt                # 연결/차량/가계부 설정
+    KeepAlive.kt            # 백그라운드 폴링 모드·핵심 PID·알림 문구(RPM·전압)·갱신 스로틀
+    VehicleKeepAliveService.kt # 연결 유지 포그라운드 서비스 + 상단 알림(RPM·전압)
     Vehicle.kt              # 폴링 스레드, 파생값, 히스토리, CSV 녹화, 주행 저장
     Json.kt                 # 작은 JSON 인코더·파서 (단위 시험 대상)
     CarApi.kt               # money.leejimin.kr 모바일 API 호출
@@ -147,5 +170,5 @@ app/src/main/java/com/leejimin/carscanner/
   Android 8~9에서는 앱 전용 폴더(`Android/data/com.leejimin.carscanner/files/recordings`)에 저장됩니다.
 - 순간 연비는 정상 연소(λ=1) 가정의 계산값이며, ECU의 정확한 분사량이 아닙니다.
 - 가계부 연동은 서버에 `money-app`의 차량 API가 배포되어 있어야 동작합니다. 배포 전에는 "차계부를 불러오지 못했습니다"로 표시됩니다.
-- 화면이 보이지 않고 CSV 녹화도 하지 않을 때는 어댑터 폴링을 멈춰 배터리 소모를 줄입니다.
-  (연결은 유지되므로 앱으로 돌아오면 바로 값이 갱신됩니다.)
+- 화면이 보이지 않고 CSV 녹화도 하지 않으며 **백그라운드 연결 유지**를 꺼 두었을 때만 어댑터 폴링을 멈춥니다
+  (기본값은 켬이라, 화면이 없어도 핵심 PID를 계속 읽습니다). 앱으로 돌아오면 바로 전체 센서 갱신이 재개됩니다.

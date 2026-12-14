@@ -15,6 +15,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- 연결 유지: 백그라운드에서도 ELM327과 대화하며 핵심 데이터를 상단 알림에 보여 준다. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
@@ -48,6 +53,12 @@
         <activity android:name=".ui.HudActivity" android:exported="false" />
         <activity android:name=".ui.SettingsActivity" android:exported="false" />
         <activity android:name=".ui.TerminalActivity" android:exported="false" />
+
+        <!-- 차에 연결한 채 내비게이션(T맵)을 볼 때도 폴링과 알림을 유지한다. -->
+        <service
+            android:name=".core.VehicleKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
     </application>
 

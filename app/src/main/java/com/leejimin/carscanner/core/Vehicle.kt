@@ -22,6 +22,9 @@ private const val ODOMETER_REFRESH_MS = 60_000L
 /** 계기판이 계속 답하지 않을 때의 최대 간격(5분). */
 private const val ODOMETER_MAX_INTERVAL_MS = 300_000L
 
+/** 화면이 보일 때 매 사이클 읽는 빠른 센서: RPM과 속도. */
+private val FAST_PIDS = listOf(0x0C, 0x0D)
+
 /**
  * The live vehicle: one adapter session, one polling thread, one set of listeners.
  *
@@ -128,6 +131,17 @@ object Vehicle {
     @Volatile private var recordingStartedAt = 0L
     private val recordingLock = Any()
 
+    /**
+     * 연결 유지 서비스가 떠 있는지. 화면이 없어도 이 값이 true면 폴링을 멈추지 않고
+     * 핵심 PID를 계속 읽는다. 켜고 끄는 쪽은 [VehicleKeepAliveService]다.
+     */
+    @Volatile var keepAlive: Boolean = false
+        private set
+
+    fun setKeepAlive(active: Boolean) {
+        keepAlive = active
+    }
+
     fun addListener(listener: Listener) {
         listeners.addIfAbsent(listener)
         listener.onStatus(status)
@@ -151,6 +165,8 @@ object Vehicle {
         status = Status(Phase.CONNECTING, "어댑터에 연결하는 중…", demo = spec.kind == TransportKind.DEMO,
             transportLabel = spec.describe())
         dispatchStatus()
+        // 앱을 백그라운드로 보내도(T맵 등) 연결이 끊기지 않도록 포그라운드 서비스를 띄운다.
+        if (Prefs(appContext).keepAlive) VehicleKeepAliveService.start(appContext)
         worker = Thread({
             try {
                 val transport = createTransport(appContext, spec)
@@ -219,6 +235,7 @@ object Vehicle {
         running = false
         status = status.copy(phase = Phase.ERROR, message = message)
         dispatchStatus()
+        appContext?.let { VehicleKeepAliveService.stop(it) }
         try { session?.disconnect() } catch (_: Exception) {}
         // 통신이 끊겨도 그때까지 달린 주행은 남긴다.
         queueFinishedTrip()
@@ -233,6 +250,7 @@ object Vehicle {
         generation++
         worker?.interrupt()
         worker = null
+        appContext?.let { VehicleKeepAliveService.stop(it) }
         stopRecordingInternal()
         try { session?.disconnect() } catch (_: Exception) {}
         session = null
@@ -305,31 +323,45 @@ object Vehicle {
         var monitor = initialMonitor
         var lastOdometerAt = 0L
         var odoInterval = ODOMETER_REFRESH_MS
+        var lastVoltageAt = 0L
+        var lastAnswerAt = SystemClock.elapsedRealtime()
         lastSampleAt = SystemClock.elapsedRealtime()
 
         while (running && generation == myGeneration) {
-            // No visible screen and nothing being logged: idle the adapter instead of polling.
-            if (listeners.isEmpty() && recorder == null) {
-                try { Thread.sleep(400) } catch (_: InterruptedException) { return }
+            // 화면도 녹화도 없을 때: 연결 유지 서비스가 떠 있으면 핵심 PID만 계속 읽고,
+            // 아니면 어댑터를 재워 배터리를 아낀다(예전 동작).
+            val mode = KeepAlive.mode(listeners.isNotEmpty(), recorder != null, keepAlive)
+            if (mode == KeepAlive.Mode.IDLE) {
+                try { Thread.sleep(KeepAlive.IDLE_SLEEP_MS) } catch (_: InterruptedException) { return }
                 lastSampleAt = SystemClock.elapsedRealtime()
                 continue
             }
+            // 백그라운드 연결 유지: RPM·속도·냉각수(+연비 입력)만 읽어 알림과 주행 기록을 이어 간다.
+            val ticking = mode == KeepAlive.Mode.KEEP_ALIVE
             val cycleStart = SystemClock.elapsedRealtime()
             try {
                 val readings = LinkedHashMap<Int, Double>()
-                for (pid in listOf(0x0C, 0x0D)) {
+                for (pid in if (ticking) KeepAlive.backgroundPids(supported) else FAST_PIDS) {
                     if (pid !in supported) continue
                     elm.readPid(pid)?.let { readings[pid] = it }
                 }
-                var added = 0
-                var guard = 0
-                while (added < 4 && guard < rotate.size && rotate.isNotEmpty()) {
-                    val pid = rotate[rotateIndex % rotate.size]
-                    rotateIndex++
-                    guard++
-                    val value = elm.readPid(pid) ?: continue
-                    readings[pid] = value
-                    added++
+                if (!ticking) {
+                    var added = 0
+                    var guard = 0
+                    while (added < 4 && guard < rotate.size && rotate.isNotEmpty()) {
+                        val pid = rotate[rotateIndex % rotate.size]
+                        rotateIndex++
+                        guard++
+                        val value = elm.readPid(pid) ?: continue
+                        readings[pid] = value
+                        added++
+                    }
+                }
+                if (readings.isNotEmpty()) lastAnswerAt = SystemClock.elapsedRealtime()
+                // 시동을 끄고 내린 뒤 어댑터가 침묵하면 알림만 남지 않게 주행을 저장하고 정리한다.
+                if (ticking && KeepAlive.isStale(lastAnswerAt, SystemClock.elapsedRealtime())) {
+                    fail("어댑터가 응답하지 않아 주행을 저장하고 연결을 정리했습니다.")
+                    return
                 }
                 // 총 주행거리는 1분에 한 번만 묻고(실패하면 간격을 늘림), 값은 latest에 남아 계속 보인다.
                 val odoClock = SystemClock.elapsedRealtime()
@@ -340,13 +372,17 @@ object Vehicle {
                     else (odoInterval * 2).coerceAtMost(ODOMETER_MAX_INTERVAL_MS)
                     attempt.value?.let { readings[0xA6] = it }
                 }
-                if (cycle % 25 == 0) {
+                val voltageClock = SystemClock.elapsedRealtime()
+                val voltageDue = if (ticking) voltageClock - lastVoltageAt >= KeepAlive.BACKGROUND_VOLTAGE_MS
+                else cycle % 25 == 0
+                if (voltageDue) {
+                    lastVoltageAt = voltageClock
                     elm.readVoltage()?.let {
                         status = status.copy(voltage = it)
                         dispatchStatus()
                     }
                 }
-                if (cycle > 0 && cycle % 150 == 0) {
+                if (!ticking && cycle > 0 && cycle % 150 == 0) {
                     monitor = try { elm.readMonitorStatus() } catch (_: Exception) { monitor }
                 }
                 val now = SystemClock.elapsedRealtime()
@@ -367,7 +403,7 @@ object Vehicle {
             }
             cycle++
             val elapsed = SystemClock.elapsedRealtime() - cycleStart
-            val wait = pollIntervalMs - elapsed
+            val wait = KeepAlive.intervalMs(mode, pollIntervalMs) - elapsed
             if (wait > 0) {
                 try { Thread.sleep(wait) } catch (_: InterruptedException) { return }
             }

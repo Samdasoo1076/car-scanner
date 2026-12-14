@@ -23,6 +23,7 @@ import com.leejimin.carscanner.core.ServerAddress
 import com.leejimin.carscanner.core.TransportKind
 import com.leejimin.carscanner.core.TransportSpec
 import com.leejimin.carscanner.core.Vehicle
+import com.leejimin.carscanner.core.VehicleKeepAliveService
 
 /** Adapter selection, protocol options and a shortcut into the RAW terminal. */
 class SettingsActivity : CarActivity() {
@@ -41,6 +42,7 @@ class SettingsActivity : CarActivity() {
     private lateinit var displacementField: EditText
     private lateinit var vehicleField: EditText
     private lateinit var atzSwitch: Switch
+    private lateinit var keepAliveSwitch: Switch
     private lateinit var diagText: TextView
     private lateinit var moneyBox: LinearLayout
     private lateinit var moneyStatus: TextView
@@ -48,6 +50,8 @@ class SettingsActivity : CarActivity() {
     private lateinit var autoUploadSwitch: Switch
     private val handler = Handler(Looper.getMainLooper())
     private var pairingAttempts = 0
+    /** 알림 권한을 묻는 동안 기다리는 연결 요청. */
+    private var pendingConnect = false
 
     override fun onCreateScreen() {
         prefs = Prefs(this)
@@ -206,6 +210,24 @@ class SettingsActivity : CarActivity() {
         }
         box.addView(atzSwitch)
         box.addView(label("일부 클론은 ATZ에서 멈추므로, 그럴 때 켜면 연결이 빨라집니다.", 10f, Palette.DIM))
+        box.addView(spacer(10f))
+        keepAliveSwitch = Switch(this).apply {
+            text = "백그라운드 연결 유지 (상단 알림)"
+            textSize = 13f
+            setTextColor(Palette.TEXT)
+            isChecked = prefs.keepAlive
+            setOnCheckedChangeListener { _, value ->
+                prefs.keepAlive = value
+                val phase = Vehicle.status.phase
+                if (value && (phase == Vehicle.Phase.READY || phase == Vehicle.Phase.CONNECTING)) {
+                    VehicleKeepAliveService.start(this@SettingsActivity)
+                } else if (!value) {
+                    VehicleKeepAliveService.stop(this@SettingsActivity)
+                }
+            }
+        }
+        box.addView(keepAliveSwitch)
+        box.addView(label("켜 두면 T맵 등 다른 앱을 보는 동안에도 ELM327 연결을 놓지 않고, 알림에 RPM·전압을 보여 줍니다.", 10f, Palette.DIM))
         box.addView(spacer(10f))
         box.addView(label("명령 간격 (ms)", 11f, Palette.DIM))
         gapField = editText("30", prefs.gapMs.toString(), numeric = true)
@@ -462,6 +484,7 @@ class SettingsActivity : CarActivity() {
         prefs.displacementCc = displacementField.text.toString().toIntOrNull() ?: 998
         prefs.vehicleName = vehicleField.text.toString().trim().ifBlank { "기아 더 뉴 모닝 (TA) 1.0" }
         prefs.skipAtz = atzSwitch.isChecked
+        if (::keepAliveSwitch.isInitialized) prefs.keepAlive = keepAliveSwitch.isChecked
         if (::moneyServerField.isInitialized) prefs.moneyServer = moneyServerField.text.toString()
         if (::autoUploadSwitch.isInitialized) prefs.autoUpload = autoUploadSwitch.isChecked
         Vehicle.config(prefs.displacementCc)
@@ -478,6 +501,17 @@ class SettingsActivity : CarActivity() {
             toast("연결할 기기를 먼저 선택해 주세요")
             return
         }
+        // 연결 유지 알림 권한이 없으면 연결하는 김에 한 번 묻는다(거부해도 연결은 진행).
+        val notifications = Permissions.missingNotifications(this)
+        if (notifications.isNotEmpty()) {
+            pendingConnect = true
+            requestPermissions(notifications.toTypedArray(), REQUEST_NOTIFICATIONS)
+            return
+        }
+        connectNow(spec)
+    }
+
+    private fun connectNow(spec: TransportSpec = prefs.spec()) {
         Vehicle.connect(this, spec)
         toast("연결을 시작합니다")
     }
@@ -489,6 +523,15 @@ class SettingsActivity : CarActivity() {
                 renderDevices()
             } else {
                 toast("권한이 거부되어 기기 목록을 읽을 수 없습니다")
+            }
+        }
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            if (grantResults.isEmpty() || grantResults.any { it != PackageManager.PERMISSION_GRANTED }) {
+                toast("알림을 허용하지 않아 상단 표시는 나오지 않습니다. 연결 유지는 계속 동작합니다")
+            }
+            if (pendingConnect) {
+                pendingConnect = false
+                connectNow()
             }
         }
     }
@@ -519,5 +562,6 @@ class SettingsActivity : CarActivity() {
 
     companion object {
         private const val REQUEST_BT = 2001
+        private const val REQUEST_NOTIFICATIONS = 2002
     }
 }

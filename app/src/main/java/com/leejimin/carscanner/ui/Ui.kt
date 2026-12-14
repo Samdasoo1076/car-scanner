@@ -168,6 +168,15 @@ object Permissions {
 
     fun missing(context: Context): List<String> =
         required().filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+
+    /**
+     * Android 13+ 알림 권한. 거부해도 연결 유지 서비스는 그대로 돌고 알림만 보이지 않는다.
+     * 그래서 거부를 이유로 연결을 막지 않는다.
+     */
+    fun missingNotifications(context: Context): List<String> =
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
 }
 
 /**
