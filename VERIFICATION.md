@@ -81,7 +81,7 @@ Number of signers: 1
 
 - 파일: `work/car-scanner/dist/app-debug.apk` → `downloads/car-scanner-1.1.2.apk`
 - 크기: 948,628 바이트
-- SHA-256: `6472ac0cb82e523faf61044e5f43484f666f625b7aad73a43aa97a30ffe35c55`
+- SHA-256: `1d93c42c9de6d8c3ba902cc94509100da3c547223588c7eebec54e92a3693207`
 - 안에 들어 있는 것 확인: `res/drawable/ic_stat_vehicle.xml`(알림 아이콘), `classes.dex`에
   `VehicleKeepAliveService`·`vehicle-keep-alive`·`%,d RPM` 문자열
 
