@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
+import com.leejimin.carscanner.core.CarSync
 import com.leejimin.carscanner.core.Prefs
 import com.leejimin.carscanner.core.TransportKind
 import com.leejimin.carscanner.core.TransportSpec
@@ -37,10 +38,28 @@ class MainActivity : CarActivity() {
         body.addView(spacer(14f))
         body.addView(buildGrid())
         body.addView(spacer(14f))
-        footer = label("버전 1.1.2 · ELM327 v1.5/v2.1 호환 · 연결하면 백그라운드 연결 유지 알림이 뜨고, 실차 연결 전에는 데모 모드로 모든 화면을 확인할 수 있습니다", 11f, Palette.DIM)
+        footer = label("버전 1.1.3 · ELM327 v1.5/v2.1 호환 · 연결하면 백그라운드 연결 유지 알림이 뜨고, 실차 연결 전에는 데모 모드로 모든 화면을 확인할 수 있습니다", 11f, Palette.DIM)
         footer.gravity = Gravity.CENTER
         body.addView(footer)
         refresh()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        flushPendingUploads()
+    }
+
+    /** 어댑터를 뽑을 때 못 올린 주행·총 주행거리가 남아 있으면 앱을 열 때 자동으로 다시 올린다. */
+    private fun flushPendingUploads() {
+        if (CarSync.isLinked(this).not()) return
+        val hasPending = CarSync.queue(this).size() > 0 || (prefs.odometer() ?: -1) > prefs.odometerSynced
+        if (!hasPending) return
+        runBackground({
+            runCatching {
+                if (CarSync.queue(this).size() > 0) CarSync.uploadPending(this)
+                CarSync.syncOdometerIfBehind(this)
+            }
+        })
     }
 
     private fun buildConnectionCard(): LinearLayout {

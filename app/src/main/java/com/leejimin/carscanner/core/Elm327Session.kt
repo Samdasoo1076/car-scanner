@@ -319,6 +319,9 @@ class Elm327Session(
         appendLine("배터리: ${voltage?.let { "%.1f V".format(it) } ?: "-"}")
         appendLine("지원 PID: ${supportedPids.size}개")
         appendLine("계기판(7C6) 총주행거리: ${ClusterOdometer.lastResult.ifBlank { "아직 조회 안 함" }}")
+        if (ClusterOdometer.lastRawReply.isNotBlank()) {
+            appendLine("총주행거리 원본 응답: ${ClusterOdometer.lastRawReply}")
+        }
         append("ATZ 생략: ${if (config.skipAtz) "예" else "아니오"} · 명령 간격: ${config.minGapMs}ms")
     }
 }

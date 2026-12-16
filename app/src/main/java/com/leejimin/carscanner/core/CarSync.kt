@@ -44,6 +44,9 @@ object CarSync {
             try {
                 client.post("tools_car_sync", mapOf("vehicleId" to vehicleId, "trips" to listOf(trip)), write = true)
                 queue.remove(entry.clientId)
+                // tools_car_sync 는 서버에서 car_odometer_set 으로 총 주행거리도 갱신한다.
+                // 서버에 반영된 마지막 총 주행거리를 기억해 두 번 올리지 않게 한다.
+                Values.int(trip, "odometerKm")?.let { if (it > prefs.odometerSynced) prefs.odometerSynced = it }
                 sent++
             } catch (e: CarApiFailure) {
                 error = e.message
@@ -100,7 +103,10 @@ object CarSync {
         input["vehicleId"] = vehicleId
         if (month != null) input["month"] = month
         val dashboard = CarBookParser.parse(api(prefs).post("tools_car_dashboard", input))
-        dashboard.odometer?.let { if (it > prefs.odometerBase) prefs.odometerBase = it }
+        dashboard.odometer?.let {
+            if (it > prefs.odometerBase) prefs.odometerBase = it
+            if (it > prefs.odometerSynced) prefs.odometerSynced = it
+        }
         prefs.carVehicleName = dashboard.vehicle.name
         return dashboard
     }
@@ -121,7 +127,31 @@ object CarSync {
         )
         val odometer = Values.int(response, "odometer") ?: km
         prefs.odometerBase = odometer
+        prefs.odometerSynced = odometer
         return odometer
+    }
+
+    /**
+     * 어댑터를 뽑는 바람에 바로 올리지 못한 총 주행거리(로컬에 저장된 마지막 실측값)가
+     * 서버 반영값보다 크거나 아직 올린 적 없으면 가계부에 올린다. 실패해도 예외를 던지지 않는다.
+     * 앱을 다시 열거나 다음 연결 때 [uploadPending]과 함께 불러 누락을 줄인다.
+     */
+    fun syncOdometerIfBehind(context: Context): Boolean {
+        val prefs = Prefs(context)
+        val km = prefs.odometer() ?: return false
+        if (!TripOdometerSync.shouldUpload(
+                odometerKm = km,
+                syncedKm = prefs.odometerSynced,
+                autoUpload = prefs.autoUpload,
+                linked = prefs.moneyToken.isNotBlank(),
+                vehicleId = prefs.carVehicleId,
+                demo = false
+            )
+        ) return false
+        return runCatching {
+            saveOdometer(context, km)
+            true
+        }.getOrDefault(false)
     }
 
     fun recordReplacement(context: Context, item: MaintenanceItem, date: String, odometerKm: Int?): MaintenanceItem {

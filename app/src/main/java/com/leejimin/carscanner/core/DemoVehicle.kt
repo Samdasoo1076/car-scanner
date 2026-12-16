@@ -158,6 +158,8 @@ class DemoVehicle(@Suppress("UNUSED_PARAMETER") seed: Long = 20160601L) {
             cmd == "ATE0" || cmd == "ATL0" || cmd == "ATS0" || cmd == "ATH0" || cmd == "ATAT1" || cmd == "ATAT0" ||
                 cmd == "ATSP0" || cmd == "ATSP0 " || cmd == "ATAL" || cmd == "ATST62" || cmd == "ATD" ||
                 cmd == "ATPC" -> "OK"
+            // 명시적 Flow Control 설정(계기판·엔진 ECU 조회)도 클론처럼 OK로 받아 준다.
+            cmd.startsWith("ATFCSH") || cmd.startsWith("ATFCSD") || cmd.startsWith("ATFCSM") -> "OK"
             else -> "?"
         }
     }

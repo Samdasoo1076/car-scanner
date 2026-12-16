@@ -59,7 +59,9 @@ class CarBookActivity : CarActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::content.isInitialized && dashboard == null && CarSync.isLinked(this)) load()
+        if (!::content.isInitialized || !CarSync.isLinked(this)) return
+        val hasPending = CarSync.queue(this).size() > 0 || (prefs.odometer() ?: -1) > prefs.odometerSynced
+        if (dashboard == null || hasPending) load()
     }
 
     private fun buildToolbar(): LinearLayout {
@@ -85,6 +87,11 @@ class CarBookActivity : CarActivity() {
         statusLine.text = "불러오는 중…"
         runBackground({
             try {
+                // 주행 종료 때 밀린 대기열(주행 기록·총 주행거리)이 있으면 먼저 올려 최신 상태를 받는다.
+                if (CarSync.queue(this).size() > 0) {
+                    runCatching { CarSync.uploadPending(this) }
+                }
+                runCatching { CarSync.syncOdometerIfBehind(this) }
                 val data = CarSync.dashboard(this, month.toString())
                 runOnUiThread {
                     dashboard = data

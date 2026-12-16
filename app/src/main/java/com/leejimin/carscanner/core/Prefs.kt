@@ -97,6 +97,11 @@ class Prefs(context: Context) {
         get() = sp.getInt("odometer_base", -1)
         set(value) { sp.edit().putInt("odometer_base", value).apply() }
 
+    /** 마지막으로 서버(가계부)에 반영된 누적 주행거리. -1이면 아직 올린 적이 없다. */
+    var odometerSynced: Int
+        get() = sp.getInt("odometer_synced", -1)
+        set(value) { sp.edit().putInt("odometer_synced", value).apply() }
+
     fun odometer(): Int? = odometerBase.takeIf { it >= 0 }
 
     fun bestResult(test: AccelerationTimer.Test): Double? =

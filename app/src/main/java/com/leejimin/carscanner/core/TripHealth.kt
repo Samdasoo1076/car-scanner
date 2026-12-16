@@ -89,6 +89,7 @@ object TripSnapshots {
         maxSpeedKmh: Double?,
         fuelLiters: Double?,
         odometerStartKm: Int?,
+        measuredOdometerKm: Int? = null,
         health: HealthSnapshot,
         source: String = "obd",
         zone: ZoneId = ZoneId.systemDefault()
@@ -97,9 +98,14 @@ object TripSnapshots {
         val distance = distanceKm.coerceIn(0.0, 2_000.0)
         val avgSpeed = if (seconds >= 60 && distance >= 0.1) round(distance / (seconds / 3600.0), 1) else null
         val avgFuel = if (distance >= 0.1 && (fuelLiters ?: 0.0) > 0.01) round(distance / fuelLiters!!, 2) else null
-        val odometerEnd = odometerStartKm?.let { start ->
-            if (distance >= 0.1) start + Math.round(distance).toInt() else start
-        }?.coerceIn(0, 9_999_999)
+        // 이번 주행 중 OBD로 실측한 총 주행거리가 있으면 그 값을 우선 쓴다.
+        // 못 읽었을 때만 마지막으로 알던 주행거리 + 이번 주행 거리로 계산한다.
+        val measured = measuredOdometerKm?.takeIf { it in ClusterOdometer.KM_MIN..ClusterOdometer.KM_MAX }
+        val odometerEnd = when {
+            measured != null -> measured
+            odometerStartKm != null -> (odometerStartKm + Math.round(distance).toInt()).coerceIn(0, 9_999_999)
+            else -> null
+        }
         return TripSnapshot(
             clientId = clientId,
             startedAt = format(startedAtMs, zone),
@@ -134,5 +140,32 @@ object TripSnapshots {
         val dtc = maxOf(trip.health.dtcCount, trip.health.dtcCodes.size)
         if (dtc > 0) parts.add("DTC ${dtc}건")
         return parts.joinToString(" · ")
+    }
+}
+
+/**
+ * 주행 종료(연결 해제) 때 이번 연결에서 읽은 총 주행거리만 가계부로 올릴지 판단하는 규칙.
+ *
+ * 주행 거리가 기준(0.05km) 이상이면 주행 기록(`tools_car_sync`)이 총 주행거리까지 함께 올리므로
+ * 이 판단을 쓰지 않는다. 아주 짧게 붙였다 떼는 등 주행 기록이 안 남을 때도, 이번에 OBD로 읽은
+ * 총 주행거리가 서버에 아직 반영되지 않았으면 가계부 차량 총 주행거리를 갱신하기 위해 쓴다.
+ */
+object TripOdometerSync {
+
+    const val MIN_TRIP_KM = 0.05
+
+    fun shouldUpload(
+        odometerKm: Int?,
+        syncedKm: Int,
+        autoUpload: Boolean,
+        linked: Boolean,
+        vehicleId: Long,
+        demo: Boolean
+    ): Boolean {
+        if (odometerKm == null) return false
+        if (odometerKm !in ClusterOdometer.KM_MIN..ClusterOdometer.KM_MAX) return false
+        if (!autoUpload || !linked || vehicleId <= 0 || demo) return false
+        // syncedKm 은 서버(가계부)에 마지막으로 반영된 총 주행거리다. -1이면 아직 올린 적이 없다.
+        return syncedKm < 0 || odometerKm > syncedKm
     }
 }

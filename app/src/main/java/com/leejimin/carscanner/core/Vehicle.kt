@@ -22,6 +22,9 @@ private const val ODOMETER_REFRESH_MS = 60_000L
 /** 계기판이 계속 답하지 않을 때의 최대 간격(5분). */
 private const val ODOMETER_MAX_INTERVAL_MS = 300_000L
 
+/** 연결이 끊긴 직후 업로드 스레드를 기다려 주는 시간. 이 안에 못 끝나면 대기열에 남아 다음에 다시 올린다. */
+private const val UPLOAD_GRACE_MS = 3000L
+
 /** 화면이 보일 때 매 사이클 읽는 빠른 센서: RPM과 속도. */
 private val FAST_PIDS = listOf(0x0C, 0x0D)
 
@@ -113,6 +116,8 @@ object Vehicle {
 
     @Volatile private var appContext: Context? = null
     @Volatile private var lastQueuedTripStart = -1L
+    /** 이번 연결에서 총 주행거리만 따로 올린 마지막 값(짧은 연결에서 중복 요청 방지). */
+    @Volatile private var lastOdometerSyncAtKm = -1
 
     private val listeners = CopyOnWriteArrayList<Listener>()
     private val main = Handler(Looper.getMainLooper())
@@ -161,6 +166,10 @@ object Vehicle {
         val appContext = context.applicationContext
         this.appContext = appContext
         stopInternal("연결을 다시 시작합니다")
+        // 앞 연결의 주행거리로 새 연결의 주행 기록이 만들어지지 않게 비운다.
+        odometerKm = null
+        odometerSource = ""
+        lastOdometerSyncAtKm = -1
         val myGeneration = ++generation
         status = Status(Phase.CONNECTING, "어댑터에 연결하는 중…", demo = spec.kind == TransportKind.DEMO,
             transportLabel = spec.describe())
@@ -213,6 +222,8 @@ object Vehicle {
                 lastQueuedTripStart = -1L
                 lastSampleAt = SystemClock.elapsedRealtime()
                 running = true
+                // 지난번 연결이 어댑터를 뽑는 바람에 못 올린 주행·주행거리가 있으면 지금 다시 올린다.
+                launchPendingUpload(appContext)
                 pollLoop(newSession, myGeneration, monitor)
             } catch (e: Exception) {
                 if (generation == myGeneration) fail(describeFailure(e))
@@ -233,12 +244,14 @@ object Vehicle {
 
     private fun fail(message: String) {
         running = false
+        try { session?.disconnect() } catch (_: Exception) {}
+        // 어댑터를 뽑아 통신이 끊긴 경우다. 포그라운드 서비스가 내려가면 백그라운드 네트워크가
+        // 제한될 수 있으므로, 주행 저장과 업로드 스레드 시작을 서비스 종료보다 먼저 한다.
+        val upload = queueFinishedTrip()
+        waitForUpload(upload)
+        appContext?.let { VehicleKeepAliveService.stop(it) }
         status = status.copy(phase = Phase.ERROR, message = message)
         dispatchStatus()
-        appContext?.let { VehicleKeepAliveService.stop(it) }
-        try { session?.disconnect() } catch (_: Exception) {}
-        // 통신이 끊겨도 그때까지 달린 주행은 남긴다.
-        queueFinishedTrip()
     }
 
     fun disconnect() {
@@ -250,31 +263,72 @@ object Vehicle {
         generation++
         worker?.interrupt()
         worker = null
-        appContext?.let { VehicleKeepAliveService.stop(it) }
         stopRecordingInternal()
         try { session?.disconnect() } catch (_: Exception) {}
         session = null
         latest.clear()
         synchronized(history) { history.clear() }
-        queueFinishedTrip()
+        // 서비스가 내려가기 전에 주행을 대기열에 넣고 업로드를 시작한다.
+        val upload = queueFinishedTrip()
+        waitForUpload(upload)
+        appContext?.let { VehicleKeepAliveService.stop(it) }
         status = Status(Phase.IDLE, message)
         dispatchStatus()
+    }
+
+    /** 업로드 스레드가 짧은 시간 안에 끝나기를 기다린다. 화면(메인) 스레드에서는 기다리지 않는다. */
+    private fun waitForUpload(thread: Thread?) {
+        if (thread == null) return
+        try {
+            if (Looper.myLooper() == Looper.getMainLooper()) return
+            thread.join(UPLOAD_GRACE_MS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
     }
 
     /**
      * 연결이 끝난 주행을 로컬 대기열에 넣는다. 토큰·차량이 준비돼 있으면 바로 전송을 시도한다.
      * 자동 업로드를 꺼 두었거나 아직 연결하지 않았다면 대기열에도 넣지 않는다.
+     * 주행 거리가 짧아 주행 기록을 안 남길 때도, 이번 연결에서 읽은 총 주행거리가 있으면
+     * 가계부 차량의 총 주행거리만 갱신한다.
+     * @return 바로 시작한 업로드 스레드(없으면 null)
      */
-    private fun queueFinishedTrip() {
-        val context = appContext ?: return
-        if (trip.distanceKm < 0.05) return
-        if (trip.startedAtMs == lastQueuedTripStart) return
+    private fun queueFinishedTrip(): Thread? {
+        val context = appContext ?: return null
         val prefs = Prefs(context)
-        if (!prefs.autoUpload) return
+        if (!prefs.autoUpload) return null
         // 데모 주행은 실제 가계부에 쌓지 않는다(사용자가 직접 저장할 때만 보낸다).
-        if (status.demo) return
-        lastQueuedTripStart = trip.startedAtMs
-        enqueueTrip(context, prefs, snapshot(context))
+        if (status.demo) return null
+        if (trip.distanceKm >= TripOdometerSync.MIN_TRIP_KM) {
+            if (trip.startedAtMs == lastQueuedTripStart) return null
+            lastQueuedTripStart = trip.startedAtMs
+            return enqueueTrip(context, prefs, snapshot(context))
+        }
+        return syncOdometerOnly(context, prefs)
+    }
+
+    /**
+     * 주행 기록을 남기지 않는 짧은 연결에서도 OBD로 읽은 총 주행거리를 가계부에 반영한다.
+     * 서버에 아직 반영되지 않은(더 크거나 올린 적 없는) 값일 때만 백그라운드로 올린다.
+     */
+    private fun syncOdometerOnly(context: Context, prefs: Prefs): Thread? {
+        val km = odometerKm ?: return null
+        if (!TripOdometerSync.shouldUpload(
+                odometerKm = km,
+                syncedKm = prefs.odometerSynced,
+                autoUpload = prefs.autoUpload,
+                linked = prefs.moneyToken.isNotBlank(),
+                vehicleId = prefs.carVehicleId,
+                demo = status.demo
+            )
+        ) return null
+        if (km <= lastOdometerSyncAtKm) return null
+        lastOdometerSyncAtKm = km
+        val thread = Thread({ runCatching { CarSync.saveOdometer(context, km) } }, "car-scanner-odometer")
+        thread.isDaemon = true
+        thread.start()
+        return thread
     }
 
     private fun snapshot(context: Context): TripSnapshot {
@@ -287,18 +341,34 @@ object Vehicle {
             maxSpeedKmh = trip.maxSpeedKmh,
             fuelLiters = trip.fuelLiters,
             odometerStartKm = prefs.odometer(),
+            // 이번 주행 중 OBD로 실측한 총 주행거리가 있으면 그 값을 우선 쓴다.
+            measuredOdometerKm = odometerKm,
             health = health.snapshot(),
             source = if (status.demo) "demo" else "obd"
         )
     }
 
-    private fun enqueueTrip(context: Context, prefs: Prefs, snapshot: TripSnapshot): Boolean {
+    private fun enqueueTrip(context: Context, prefs: Prefs, snapshot: TripSnapshot): Thread? {
         val queued = CarSync.queue(context).add(snapshot.clientId, Json.write(snapshot.payload()), System.currentTimeMillis())
         snapshot.odometerKm?.let { if (it > prefs.odometerBase) prefs.odometerBase = it }
-        if (queued && prefs.moneyToken.isNotBlank() && prefs.carVehicleId > 0) {
-            Thread({ runCatching { CarSync.uploadPending(context) } }, "car-scanner-upload").start()
-        }
-        return queued
+        if (!queued) return null
+        if (prefs.moneyToken.isBlank() || prefs.carVehicleId <= 0) return null
+        val thread = Thread({ runCatching { CarSync.uploadPending(context) } }, "car-scanner-upload")
+        thread.isDaemon = true
+        thread.start()
+        return thread
+    }
+
+    /** 대기열에 남은 주행과 서버에 아직 반영 안 된 총 주행거리를 백그라운드에서 올린다. */
+    private fun launchPendingUpload(context: Context) {
+        val prefs = Prefs(context)
+        if (prefs.moneyToken.isBlank() || prefs.carVehicleId <= 0) return
+        Thread({
+            runCatching {
+                if (CarSync.queue(context).size() > 0) CarSync.uploadPending(context)
+                CarSync.syncOdometerIfBehind(context)
+            }
+        }, "car-scanner-upload").apply { isDaemon = true; start() }
     }
 
     /**
@@ -428,7 +498,7 @@ object Vehicle {
         }
         val cluster = try { ClusterOdometer.read(elm) } catch (_: Exception) { null }
         if (cluster != null) {
-            publishOdometer(cluster.km, "계기판 7C6")
+            publishOdometer(cluster.km, cluster.source)
             return OdometerAttempt(cluster.km.toDouble(), fresh = true)
         }
         return OdometerAttempt(odometerKm?.toDouble(), fresh = false)
