@@ -1,11 +1,14 @@
-# 검증 기록 — Car Scanner 1.2.1 (feat/cluster-ui)
+# 검증 기록 — Car Scanner 1.2.2 (feat/cluster-ui)
 
 빌드 환경: Linux 컨테이너, JDK 17.0.21.1+2, Android SDK Platform 35, build-tools 35.0.0,
 Kotlin 컴파일러 2.0.21 (`work/airpods-battery/.tools` 공유). **실기기·에뮬레이터·차량 ECU 없음**
 (이 SDK에는 emulator·platform-tools가 없습니다).
 
-1.2.1 = 1.2.0(`80e3917`) 위에 ① 주행 기록 SQLite 영구 저장, ② 주행 중 GPS+OBD 경로 점 수집,
-③ 차계부 주행 기록 줄의 출발·도착 시각, ④ 속도별 색 경로 지도, ⑤ 데모 가상 경로를 얹은 판입니다.
+1.2.2 = 1.2.1(`de26754`) 위에 헤더 [연결] 버튼이 데모 모드로 붙던 버그를 고친 판입니다.
+① `MainActivity.connectNow()`: `prefs.spec().kind == DEMO`면 `prefs.transport = CLASSIC`으로 복구 후 `spec()`을
+다시 읽어 실제 어댑터에 연결(기기 미선택이면 토스트 + `openTab(TAB_DIAG, 1)`), ② `DiagPage`: 데모 칩·`데모 모드 시작`은
+`prefs.transport`를 덮어쓰지 않고 CLASSIC/BLE/WIFI만 저장, ③ 예전 버전이 남긴 `DEMO` 값은 화면을 열거나
+헤더 [연결]을 누를 때 CLASSIC으로 복구. 1.2.1의 내용(SQLite 주행 기록·속도별 경로 지도·데모 경로)은 그대로입니다.
 
 ## 1. 빌드
 
@@ -14,7 +17,7 @@ python3 scripts/build-apk.py
 1/6 Compile Android resources
 2/6 Compile application
 3/6 Compile and run unit tests
-OK (218 tests)
+OK (228 tests)
 4/6 Convert application to DEX
 5/6 Align and sign APK
 6/6 Verify APK
@@ -25,16 +28,22 @@ Number of signers: 1
 Created /workspace/work/car-scanner/dist/app-debug.apk (993684 bytes)
 ```
 
-서명은 기존 `keystore/debug.keystore`(`CN=Android Debug`)를 그대로 써서 1.0.0~1.2.0 위에 덮어 설치할 수 있습니다.
+서명은 기존 `keystore/debug.keystore`(`CN=Android Debug`)를 그대로 써서 1.0.0~1.2.1 위에 덮어 설치할 수 있습니다.
 
 ## 2. 단위 테스트 (JUnit 4.13.2)
 
 ```
 JUnit version 4.13.2
-OK (218 tests)
+OK (228 tests)
 ```
 
-1.2.0의 181건 중 60건 제한을 검사하던 1건을 새 동작(제한 없음)에 맞게 바꾸고, **37건을 새로 추가**했습니다.
+1.2.2에서 **`TransportChoiceTest` 10건을 새로 추가**했습니다(1.2.1의 218건 + 10건 = 228건).
+
+| 테스트 클래스 | 건수 | 검증 내용 |
+| --- | --- | --- |
+| **`TransportChoiceTest`** | 10 | `persisted()`가 CLASSIC/BLE/WIFI만 저장하고 DEMO는 null(덮어쓰지 않음), BLE→데모 선택 뒤에도 저장 값 BLE 유지, `stored()`가 예전 `DEMO`·빈 값·알 수 없는 값을 CLASSIC으로 읽음, `headerConnect()`가 DEMO 저장 시 CLASSIC 복구(`recoveredFromDemo`)·기기 없으면 설정 안내(`needsDevice`)·WIFI는 주소 없이도 연결·실제 방식은 복구 없이 그대로 시도 |
+
+1.2.1의 218건(1.2.0 대비 37건 추가: `TripDatabaseTest`·`TripRouteTest`·`TripMapTest`·`TripExportTest` 등)은 그대로입니다.
 
 | 테스트 클래스 | 건수 | 검증 내용 |
 | --- | --- | --- |
@@ -81,7 +90,7 @@ problems: none
 ## 4. 매니페스트 / APK 검증 (`aapt dump badging`, `apksigner`)
 
 ```
-package: name='com.leejimin.carscanner' versionCode='7' versionName='1.2.1'
+package: name='com.leejimin.carscanner' versionCode='8' versionName='1.2.2'
 sdkVersion:'26'  targetSdkVersion:'35'
 uses-permission: BLUETOOTH(maxSdk 30) · BLUETOOTH_ADMIN(maxSdk 30) · ACCESS_FINE_LOCATION ·
                  ACCESS_COARSE_LOCATION · BLUETOOTH_SCAN(neverForLocation) · BLUETOOTH_CONNECT ·
@@ -93,21 +102,25 @@ application-debuggable
 - 권한은 1.2.0과 동일합니다(새 권한 없음). 경로 지도 타일은 기존 `INTERNET`을 씁니다.
 - `apksigner verify --verbose`: v2·v3 서명 유효, 서명자 1명. `zipalign -c 4`: 정렬 정상.
 - DEX 확인: `TripDatabase`·`TripSchema`·`TripStore`·`TripPoint`·`TripExport`·`TripIds`·`TripRoute`·
-  `TripPathRecorder`·`TripSpeeds`·`TripPath`·`TripFormat`·`TripMapDialog`가 들어 있고,
+  `TripPathRecorder`·`TripSpeeds`·`TripPath`·`TripFormat`·`TripMapDialog`와 1.2.2의 `TransportChoice`(메서드
+  `persisted`·`stored`·`headerConnect`, `HeaderPlan.recoveredFromDemo`·`needsDevice`)가 들어 있고,
   옛 `TripHistoryStore` 문자열은 **0건**(완전히 교체됨).
 
 ### 산출물
 
 | 항목 | 값 |
 | --- | --- |
-| APK | `/workspace/downloads/car-scanner-1.2.1-preview.apk` (993,684 bytes) |
-| SHA-256 | `344314b5e5fcbb30f76c269a3446dfd4b17129ac4f33cf7cb959159265f62d58` |
-| 소스 | `feat/cluster-ui` HEAD (1.2.1, 1.2.0 `80e3917` 위) |
-| versionCode / versionName | 7 / 1.2.1 |
-| 서명 | debug keystore (CN=Android Debug) — 1.2.0 위에 덮어 설치 가능 |
+| APK | `/workspace/downloads/car-scanner-1.2.2-preview.apk` (993,684 bytes) |
+| SHA-256 | `d850ed56e3e41bd14578ab7ec6a4b840966fdb37d09b64e4fb5a44d991ec6b57` |
+| 소스 | `feat/cluster-ui` HEAD (1.2.2, 1.2.1 `de26754` 위) |
+| versionCode / versionName | 8 / 1.2.2 |
+| 서명 | debug keystore (CN=Android Debug) — 1.2.1 위에 덮어 설치 가능 |
 
 ## 5. 검증하지 못한 것
 
+- **1.2.2 버그 수정의 실기기 확인**: 에뮬레이터·실기기·ELM327이 없어 `DiagPage`에서 데모를 고른 뒤 헤더 [연결]을
+  누르는 터치 흐름 자체는 확인하지 못했습니다. 규칙(`TransportChoice`)은 단위 테스트 10건으로 검증했고,
+  `MainActivity.connectNow()`·`connectCurrent()`·`DiagPage` 호출부는 코드 검토로만 확인했습니다.
 - **실기기 렌더링**: 에뮬레이터가 없어 지도 화면의 실제 픽셀, `WebView` 타일 로딩, 다크/라이트 테마 전환을
   눈으로 확인하지 못했습니다. 위 3번은 앱과 같은 HTML/JS를 별도 엔진에서 돌린 결과입니다.
 - **실차 GPS 경로**: 실제 주행에서 5초·30m 간격 위치가 쌓이는지, 지하주차장·터널에서 점이 끊기는 모습은 미확인.

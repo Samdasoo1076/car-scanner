@@ -26,6 +26,7 @@ import com.leejimin.carscanner.core.Elm327Session
 import com.leejimin.carscanner.core.MonitorStatus
 import com.leejimin.carscanner.core.Prefs
 import com.leejimin.carscanner.core.ServerAddress
+import com.leejimin.carscanner.core.TransportChoice
 import com.leejimin.carscanner.core.TransportKind
 import com.leejimin.carscanner.core.TransportSpec
 import com.leejimin.carscanner.core.Vehicle
@@ -85,7 +86,9 @@ class DiagPage(host: MainActivity) : TabPage(host) {
             it.visibility = LinearLayout.GONE
             column.addView(it)
         }
-        kind = runCatching { TransportKind.valueOf(prefs.transport) }.getOrDefault(TransportKind.CLASSIC)
+        kind = TransportChoice.stored(prefs.transport)
+        // 예전 버전은 데모를 고르면 prefs.transport에 DEMO를 저장했다. 읽을 때 실제 방식으로 되돌린다.
+        if (TransportChoice.persisted(kind) != prefs.transport) prefs.transport = kind.name
         renderSettings()
         scan()
     }
@@ -321,7 +324,8 @@ class DiagPage(host: MainActivity) : TabPage(host) {
                 isClickable = true
                 setOnClickListener {
                     kind = value
-                    prefs.transport = value.name
+                    // 데모는 저장하지 않는다 — 상단 헤더의 [데모] 필처럼 이번 연결에만 쓰는 모드.
+                    TransportChoice.persisted(value)?.let { prefs.transport = it }
                     renderSettings()
                 }
             }
@@ -339,7 +343,10 @@ class DiagPage(host: MainActivity) : TabPage(host) {
                     TransportKind.WIFI -> "Wi-Fi 어댑터 연결"
                     TransportKind.DEMO -> "데모 모드 시작"
                 },
-                sub = prefs.spec().describe(),
+                sub = when (kind) {
+                    TransportKind.DEMO -> "차 없이 시뮬레이션 주행 · 저장된 연결 방식은 그대로"
+                    else -> prefs.spec().describe()
+                },
                 icon = Icon.SYNC,
                 badgeText = if (Vehicle.isReady()) "연결됨" else "끊김",
                 badgeColor = if (Vehicle.isReady()) Palette.GREEN else Palette.DIM,

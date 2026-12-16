@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.leejimin.carscanner.core.CarSync
 import com.leejimin.carscanner.core.Prefs
+import com.leejimin.carscanner.core.TransportChoice
 import com.leejimin.carscanner.core.TransportKind
 import com.leejimin.carscanner.core.TransportSpec
 import com.leejimin.carscanner.core.Vehicle
@@ -356,7 +357,8 @@ class MainActivity : android.app.Activity(), Vehicle.Listener {
 
     /** 진단·설정에서 연결 방식을 골라 바로 연결할 때. */
     fun connectCurrent(kind: TransportKind) {
-        prefs.transport = kind.name
+        // 데모는 저장하지 않는다 — 헤더 [데모] 필과 같은 세션 한정 모드. 실제 통신 방식만 prefs에 남긴다.
+        TransportChoice.persisted(kind)?.let { prefs.transport = it }
         if (kind == TransportKind.DEMO) {
             ensureNotifications {
                 Vehicle.config(prefs.displacementCc)
@@ -387,8 +389,12 @@ class MainActivity : android.app.Activity(), Vehicle.Listener {
     }
 
     private fun connectNow() {
+        // 예전에는 진단·설정에서 데모를 고르면 prefs.transport에 DEMO가 저장돼, 상단 [연결]이
+        // 데모로 붙어 버렸다. 데모가 남아 있으면 CLASSIC으로 복구한 뒤 실제 어댑터 연결을 시도한다.
+        val plan = TransportChoice.headerConnect(prefs.transport, prefs.deviceAddress)
+        if (plan.recoveredFromDemo) prefs.transport = plan.kind.name
         val spec = prefs.spec()
-        if ((spec.kind == TransportKind.CLASSIC || spec.kind == TransportKind.BLE) && spec.address.isBlank()) {
+        if (plan.needsDevice) {
             toast("연결 설정에서 ELM327 기기를 먼저 선택해 주세요")
             openTab(TAB_DIAG, 1)
             return

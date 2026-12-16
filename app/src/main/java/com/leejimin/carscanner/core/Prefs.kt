@@ -147,6 +147,43 @@ data class TransportSpec(
     }
 }
 
+/**
+ * 연결 방식 선택 규칙.
+ *
+ * 데모는 상단 헤더의 [데모] 필과 같은 세션 한정 모드다. 진단·설정에서 골라도 `prefs.transport`에는
+ * 저장하지 않고, 저장 값은 실제 어댑터 통신 방식(CLASSIC/BLE/WIFI)만 가리킨다.
+ */
+object TransportChoice {
+
+    /** 진단·설정에서 고른 방식을 `prefs.transport`에 저장할 값. 데모는 저장하지 않으므로 null. */
+    fun persisted(kind: TransportKind): String? =
+        if (kind == TransportKind.DEMO) null else kind.name
+
+    /** `prefs.transport`에 남은 문자열에서 실제 연결 방식을 읽는다. 데모·알 수 없는 값은 CLASSIC으로 본다. */
+    fun stored(raw: String?): TransportKind {
+        val kind = runCatching { TransportKind.valueOf(raw ?: "") }.getOrNull()
+        return if (kind == null || kind == TransportKind.DEMO) TransportKind.CLASSIC else kind
+    }
+
+    /**
+     * 상단 [연결] 버튼이 시도할 연결 계획.
+     * - [recoveredFromDemo]: 예전 버그로 `prefs.transport`에 DEMO가 남아 있어 CLASSIC으로 복구해야 한다.
+     * - [needsDevice]: 블루투스(Classic/BLE)인데 페어링 기기를 고르지 않아 설정 탭으로 안내해야 한다.
+     */
+    data class HeaderPlan(
+        val kind: TransportKind,
+        val recoveredFromDemo: Boolean,
+        val needsDevice: Boolean
+    )
+
+    fun headerConnect(storedTransport: String?, deviceAddress: String): HeaderPlan {
+        val raw = runCatching { TransportKind.valueOf(storedTransport ?: "") }.getOrNull()
+        val kind = stored(storedTransport)
+        val needsDevice = (kind == TransportKind.CLASSIC || kind == TransportKind.BLE) && deviceAddress.isBlank()
+        return HeaderPlan(kind, recoveredFromDemo = raw == TransportKind.DEMO, needsDevice = needsDevice)
+    }
+}
+
 fun createTransport(context: Context, spec: TransportSpec): ObdTransport = when (spec.kind) {
     TransportKind.CLASSIC -> {
         if (spec.address.isBlank()) throw IllegalStateException("연결 설정에서 블루투스 기기를 먼저 선택해 주세요")
