@@ -680,7 +680,7 @@ class DiagPage(host: MainActivity) : TabPage(host) {
                         setColor(0x00000000)
                     }
                     isClickable = true
-                    setOnClickListener { send(command) }
+                    setOnClickListener { sendPreset(command) }
                 },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = dp(6f)
@@ -718,7 +718,7 @@ class DiagPage(host: MainActivity) : TabPage(host) {
         }
         inputRow.addView(commandInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         inputRow.addView(widthSpace(8f))
-        inputRow.addView(pillButton("전송", PillKind.ACCENT) { send(commandInput.text?.toString().orEmpty()) })
+        inputRow.addView(pillButton("전송", PillKind.ACCENT) { sendInput() })
         pane.addView(inputRow)
 
         val group = listGroup()
@@ -737,6 +737,17 @@ class DiagPage(host: MainActivity) : TabPage(host) {
         return pane
     }
 
+    private fun sendInput() {
+        val text = commandInput.text?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return
+        commandInput.setText("")
+        send(text)
+    }
+
+    private fun sendPreset(command: String) {
+        send(command)
+    }
+
     private fun send(command: String) {
         val text = command.trim()
         if (text.isEmpty()) return
@@ -744,9 +755,6 @@ class DiagPage(host: MainActivity) : TabPage(host) {
         if (session == null) {
             toast("먼저 어댑터에 연결하거나 데모 모드를 켜 주세요")
             return
-        }
-        if (commandInput.text?.toString().isNullOrBlank() || commandInput.text.toString() == text) {
-            commandInput.setText("")
         }
         Thread {
             runCatching { session.command(text, 5000) }

@@ -449,7 +449,9 @@ class LivePage(host: MainActivity) : TabPage(host) {
                 setBackgroundColor(Palette.BORDER)
             }
             pidGroup.addView(divider)
-            pidRows.add(Triple(pid, PidRegistry.name(pid).lowercase() + " 0x%02x".format(pid), handle))
+            // "냉각수", "0105", "0x05" 어느 쪽으로 쳐도 찾히게 한다.
+            val haystack = PidRegistry.name(pid).lowercase() + " 0x%02x".format(pid) + " 01%02x".format(pid)
+            pidRows.add(Triple(pid, haystack, handle))
             pidDividers[pid] = divider
         }
         filterPids(pidSearch.text?.toString().orEmpty())
