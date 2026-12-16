@@ -3,15 +3,18 @@ package com.leejimin.carscanner
 import com.leejimin.carscanner.core.TripHistoryCodec
 import com.leejimin.carscanner.core.TripRecord
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 이 기기에 남기는 주행 기록(출발지 → 도착지):
- * - 최신이 앞에 오고, 같은 시작 시각은 한 번만 남는다.
- * - 60건까지만 보관한다.
- * - JSON으로 저장했다가 읽어도 값이 그대로다.
+ * 1.2.0까지 이 기기 기록을 담던 `SharedPreferences` JSON의 읽기(1회 이전용)와
+ * 주행 한 건의 값·제목·저장 형식.
+ *
+ * 1.2.1부터 주행 기록은 SQLite(`car-scanner.db`)에 개수 제한 없이 쌓이므로 60건 제한 규칙은 없어졌다.
+ * DB 자체는 Android 클래스라 JVM 테스트에서 못 열고, 스키마·필터·색·경로 계산을 각각 따로 시험한다
+ * ([TripDatabaseTest], [TripRouteTest], [TripMapTest]).
  */
 class TripHistoryTest {
 
@@ -27,7 +30,9 @@ class TripHistoryTest {
         odometerKm = 64_230,
         avgFuelKmL = 14.1,
         startPlace = start,
-        endPlace = end
+        endPlace = end,
+        maxSpeedKmh = 84.0,
+        avgSpeedKmh = 31.0
     )
 
     @Test
@@ -36,6 +41,14 @@ class TripHistoryTest {
         assertTrue(TripHistoryCodec.decode("").isEmpty())
         assertTrue(TripHistoryCodec.decode("not json").isEmpty())
         assertTrue(TripHistoryCodec.decode("""{"a":1}""").isEmpty())
+    }
+
+    @Test
+    fun `옛 JSON을 그대로 읽어 최신이 앞에 온다`() {
+        val decoded = TripHistoryCodec.decode(
+            TripHistoryCodec.encode(listOf(record(1_000), record(2_000), record(3_000)))
+        )
+        assertEquals(listOf(3_000L, 2_000L, 1_000L), decoded.map { it.startedAtMs })
     }
 
     @Test
@@ -50,32 +63,7 @@ class TripHistoryTest {
         assertEquals(original.avgFuelKmL!!, restored[0].avgFuelKmL!!, 0.001)
         assertEquals("송파구 가락동", restored[0].startPlace)
         assertEquals("강남구 역삼동", restored[0].endPlace)
-    }
-
-    @Test
-    fun `새 기록이 앞에 오고 오래된 것도 남는다`() {
-        val list = TripHistoryCodec.add(emptyList(), record(1_000))
-        val next = TripHistoryCodec.add(list, record(2_000))
-        assertEquals(listOf(2_000L, 1_000L), next.map { it.startedAtMs })
-    }
-
-    @Test
-    fun `같은 시작 시각은 새 값으로 바뀐다`() {
-        val list = TripHistoryCodec.add(emptyList(), record(1_000, distance = 3.0))
-        val next = TripHistoryCodec.add(list, record(1_000, distance = 9.9))
-        assertEquals(1, next.size)
-        assertEquals(9.9, next[0].distanceKm, 0.001)
-    }
-
-    @Test
-    fun `60건까지만 보관한다`() {
-        var list = emptyList<TripRecord>()
-        for (i in 1..(TripHistoryCodec.MAX_RECORDS + 5)) {
-            list = TripHistoryCodec.add(list, record(i * 1_000L))
-        }
-        assertEquals(TripHistoryCodec.MAX_RECORDS, list.size)
-        assertEquals((TripHistoryCodec.MAX_RECORDS + 5) * 1_000L, list.first().startedAtMs)
-        assertEquals(6 * 1_000L, list.last().startedAtMs)
+        assertEquals(84.0, restored[0].maxSpeedKmh!!, 0.001)
     }
 
     @Test
@@ -107,8 +95,31 @@ class TripHistoryTest {
         assertEquals("강남구 역삼동", payload["endPlace"])
         assertTrue(payload.containsKey("odometerKm"))
         assertTrue(payload.containsKey("avgFuelKmL"))
+        assertTrue(payload.containsKey("maxSpeedKmh"))
+        assertTrue(payload.containsKey("demo"))
         // 서버 tools_car_sync 스펙과 섞이지 않게 로컬 전용 필드만 쓴다.
         assertTrue(payload.containsKey("startedAtMs"))
         assertTrue(!payload.containsKey("startedAt"))
+    }
+
+    @Test
+    fun `주행 시간은 종료와 시작의 차이다`() {
+        assertEquals(24 * 60L, record(1_000).seconds)
+        assertEquals(0L, TripRecord(startedAtMs = 5_000, endedAtMs = 4_000, distanceKm = 0.0).seconds)
+    }
+
+    @Test
+    fun `데모 표시는 저장했다 읽어도 남는다`() {
+        val demo = TripRecord(
+            startedAtMs = 9_000,
+            endedAtMs = 10_000,
+            distanceKm = 0.4,
+            startPlace = "송파구 가락동",
+            endPlace = "잠실역",
+            demo = true
+        )
+        val restored = TripHistoryCodec.decode(TripHistoryCodec.encode(listOf(demo)))[0]
+        assertTrue(restored.demo)
+        assertFalse(record(1_000).demo)
     }
 }

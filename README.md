@@ -6,10 +6,11 @@ Car Scanner ELM OBD2의 **공개된 화면 구성과 기능**만 참고했고, �
 (상용 앱의 APK/바이너리는 사용하지 않았습니다).
 
 - 패키지: `com.leejimin.carscanner`
-- 버전: `1.2.0` (versionCode 6) — UI 전면 개편(풀블리드 계기판 · 하단 4탭)과 출발·도착 지점 기록
+- 버전: `1.2.1` (versionCode 7) — 주행 기록 SQLite 영구 저장 + 속도별 색 경로 지도
+  (1.2.0의 풀블리드 계기판 4탭 UI·출발·도착 지점 기록 위에 이어서)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 순수 Android SDK + Kotlin stdlib (AndroidX·AAR·Gradle 의존성 없음)
-- APK: 1.2.0은 지민님 실기기 확인 전이라 릴리스하지 않았습니다. 미리보기 빌드는
+- APK: 1.2.1도 지민님 실기기 확인 전이라 릴리스하지 않았습니다. 미리보기 빌드는
   `feat/cluster-ui` 브랜치의 `dist/app-debug.apk`(서명: 기존 debug keystore)로 나옵니다.
   (빌드 산출물 `dist/`, 서명 키 `keystore/`, 빌드 도구 `.tools/`는 저장소에 올리지 않습니다)
 
@@ -23,7 +24,7 @@ Car Scanner ELM OBD2의 **공개된 화면 구성과 기능**만 참고했고, �
 | --- | --- |
 | **계기판** | 계기판/그래프 모드 전환. 풀블리드 반원 RPM 아크 + 중앙 대형 속도 + 냉각수·엔진 부하 레일, 3열 1px 수치 스트립(순간 연비·평균 연비·이번 주행), `차량 상태 & 동기화` 1px 리스트(총 주행거리(7C6) · 가계부 연동 · 자가진단 DTC) |
 | **주행·센서** | 실시간 센서(18종 + CSV 녹화 토글) · 주행 통계(트립 요약·초기화·가계부 저장) · 가속 테스트(0-60/0-100/0-200m/0-400m) · 전체 PID(실시간 검색, 탭하면 차트) |
-| **차계부** | 총 주행거리 히어로 + `+ 기록 추가`, 월 이동. 주행 기록(이 기기의 **출발지 → 도착지** + 가계부 기록) · 소모품 관리 · 주유 내역(실연비·유지비) |
+| **차계부** | 총 주행거리 히어로 + `+ 기록 추가`, 월 이동. 주행 기록(이 기기의 **출발지 → 도착지**, 눌러서 **속도별 색 경로 지도**) · 소모품 관리 · 주유 내역(실연비·유지비) |
 | **진단·설정** | 고장·배출가스(DTC 읽기/삭제, 프리즈 프레임, 모니터) · 어댑터·연동(Bluetooth/BLE/Wi-Fi/데모, 페어링 기기, ATZ 생략, 연결 유지, 자동 업로드, 7C6/7E0 진단 로그, 가계부 연결·차량·토큰) · RAW 터미널(AT 콘솔, 총주행거리 읽기, 로그 복사/지우기) |
 
 HUD(앞유리 반사) 모드는 지민님 요청으로 이번 개편에서 **완전히 제거**했습니다(코드·메뉴 모두).
@@ -37,6 +38,7 @@ HUD(앞유리 반사) 모드는 지민님 요청으로 이번 개편에서 **완
 
 - 확정 코드 2건(P0133, P0171), 대기(P0300), 영구(P0420), 프리즈 프레임, VIN `KNAB2511BGT123456`
 - 배출가스 모니터: MIL 점등, 촉매 PASS / 증발가스 INC / O2 히터 INC
+- 데모 주행은 가락동 → 잠실 가상 경로(약 2.4km)를 따라 움직여, 주행 기록을 누르면 실제처럼 지도에 나타납니다.
 - Mode 04를 보내면 코드·프리즈 프레임·MIL이 실제처럼 지워집니다 (재연결하면 복원)
 
 ## 백그라운드 연결 유지 (v1.1.2)
@@ -98,14 +100,52 @@ HUD(앞유리 반사) 모드는 지민님 요청으로 이번 개편에서 **완
 연결되어 있는 동안에만 위치를 받아 주행 기록에 `출발지 → 도착지`로 남깁니다.
 
 - Google Play Services 없이 순정 `LocationManager`(GPS/Network)와 `Geocoder(context, Locale.KOREAN)`만 씁니다.
-- **배터리**: 위치는 10초·50m보다 자주 받지 않고, 지명 재조회는 250m 이상 움직였거나 45초가 지났을 때만 합니다.
+- **배터리**: 위치는 연결 중에만, 5초·30m 간격으로 받고, 지명 재조회는 250m 이상 움직였거나 45초가 지났을 때만 합니다.
   `fail()`(어댑터 탈거)이나 `disconnect()`에서 리스너를 **즉시** 해제합니다.
 - **지하주차장**: 연결 직후 위성이 안 잡히면, 주행 중 처음 들어온 유효 좌표를 출발 지점으로 씁니다.
 - 지명은 "송파구 가락동"처럼 짧게 만들고, 지오코딩이 실패하면 좌표 요약(`37.501,127.037`)으로 대신합니다.
-- 기록은 이 기기(SharedPreferences JSON, 최근 60건)에 `startedAtMs · endedAtMs · distanceKm · odometerKm ·
-  avgFuelKmL · startPlace · endPlace`로 남고, **차계부 → 주행 기록**의 제목이 `출발지 → 도착지`로 보입니다.
+- 기록은 이 기기(SQLite, 아래 참고)에 남고, **차계부 → 주행 기록**의 제목이 `출발지 → 도착지`로 보입니다.
   서버 `tools_car_sync` JSON 스펙은 그대로라 가계부 `car-api.php`와 호환됩니다.
-- 데모 주행은 위치를 받지 않고 실제 기록에도 남기지 않습니다.
+
+## 주행 기록 영구 저장 (1.2.1)
+
+1.2.0까지는 `SharedPreferences` JSON에 최근 60건만 남겼습니다. 1.2.1부터는 SQLite 파일
+`car-scanner.db`(`TripDatabase`, `SQLiteOpenHelper`)에 **개수 제한 없이** 쌓습니다.
+
+| 테이블 | 컬럼 |
+| --- | --- |
+| `trips` | `id`, `client_id`(UUID), `started_at_ms`(UNIQUE), `ended_at_ms`, `distance_km`, `odometer_km`, `avg_fuel_km_l`, `max_speed_kmh`, `avg_speed_kmh`, `start_place`, `end_place`, `demo`, `route_synced` |
+| `trip_points` | `id`, `trip_started_at_ms`(INDEX `idx_trip_points_trip`), `seq`, `lat`, `lon`, `speed_kmh`, `ts_ms` |
+
+- `client_id`는 시작 시각으로 만든 고정 UUID(`TripIds.forTrip`)라, 같은 주행을 다시 저장하거나 서버 DB로 옮겨도
+  같은 건으로 맞출 수 있습니다. `idx_trips_client` 색인을 둡니다.
+- `trip_points.trip_started_at_ms` → `trips.started_at_ms`로 1:N 조인합니다.
+- `route_synced`는 경로를 서버(가계부)·외부 DB로 올렸는지 표시하는 자리입니다. 지금은 0으로 남고,
+  앱은 서버 업로드에 경로를 싣지 않습니다(가계부 스펙은 주행 요약만 받음).
+- 한 건을 JSON으로 펴는 `TripExport.payload()/json()`이 있어, `points` 배열까지 그대로 올리거나 내보낼 수 있습니다.
+- 1.2.0 `SharedPreferences`(`car-scanner-trips`)에 있던 기록은 앱이 DB를 처음 열 때 **한 번만** 옮겨 옵니다
+  (`TripMigration.FLAG`). 옛 JSON은 지우지 않습니다.
+- 개별 삭제(주행 경로 화면의 **[삭제]**)와 전체 삭제(주행 기록 목록의 **[지우기]**)를 지원합니다. 가계부 서버 기록은 그대로입니다.
+
+## 속도별 경로 지도 (1.2.1)
+
+**차계부 → 주행 기록**에서 기록을 누르면 전체 화면 지도가 열립니다.
+
+- 외부 SDK·API 키 없이 `WebView` + 내장 HTML/Canvas(`TripMapDialog`)로 그립니다.
+- 배경은 OpenStreetMap 데이터의 CARTO 타일(`dark_all`/`light_all`, 테마에 맞춰 선택)을 온라인일 때만 불러오고,
+  오프라인이면 격자 위에 경로만 그리며 `오프라인 · 격자 지도`를 표시합니다.
+- **구간 색**: 연속 두 점의 속도 평균으로 선분 색을 정합니다.
+  `0~20` 빨강 `#F87171` · `20~40` 주황 `#FB923C` · `40~60` 노랑 `#FBBF24` · `60~80` 초록 `#34D399` · `80+` 시안 `#38BDF8`.
+  색 경계는 `TripSpeeds` 한 곳에서만 정하고, 하단 범례도 같은 값을 씁니다.
+- 출발 핀(초록) · 도착 핀(빨강), 상단 요약(출발지 → 도착지, `출발~도착 시각(걸린 시간)`, 거리, 최고 속도, 평균 연비).
+- **경로 점**: 5초 또는 30m 간격으로 받은 위치 중 15m 이상 움직인 좌표만 남깁니다(정차 중 중복 방지).
+  속도는 OBD `0x0D`를 먼저 쓰고, 아직 없으면 GPS 속도를 씁니다. 주행을 마감할 때 마지막 좌표를 도착 점으로 덧붙입니다.
+- 긴 주행은 지도에 넘길 때 최대 1,500점으로 솎아 냅니다(`TripPath.decimate`).
+- **데모**: 데모 주행은 가락동 → 잠실(약 2.4km) 가상 경로를 데모 속도대로 움직여 기록에 남깁니다.
+  차 없이도 지도·색·요약을 그대로 확인할 수 있고, 목록에는 `데모` 배지가 붙습니다. 데모 주행은 서버에 올리지 않습니다.
+- 닫을 때 `WebView`를 `about:blank`로 비우고 `destroy()`해 메모리를 정리합니다.
+- 차계부 주행 기록 줄은 `오늘 08:42 ~ 09:06 (24분) · 평균 14.1 km/L · 64,230 km`처럼 출발·도착 시각을 함께 보여 줍니다.
+- 경로 점이 없는 기록(1.2.0에서 옮겨 온 기록, 위치 권한 없이 주행한 기록)은 요약과 안내만 보여 줍니다.
 
 ## 빌드
 
@@ -146,9 +186,14 @@ app/src/main/java/com/leejimin/carscanner/
     SyncQueue.kt            # 보내지 못한 주행 로컬 대기열
     TripHealth.kt           # 배터리·냉각수·DTC 누적, 주행 스냅샷 생성
     CarModels.kt            # 차계부 응답 모델
-    LocationTracker.kt      # 저전력 위치 수집(10초·50m) + 역지오코딩, 연결 해제 시 즉시 해제
+    LocationTracker.kt      # 위치 수집(5초·30m) + 역지오코딩 + 경로 점 기록, 연결 해제 시 즉시 해제
     PlaceName.kt            # 주소 조각 → "구 + 동" 짧은 지명 (단위 테스트 대상)
-    TripHistoryStore.kt     # 이 기기 주행 기록(출발지·도착지) JSON 저장소 + 코덱
+    TripRecord.kt           # 이 기기 주행 한 건 + 1.2.0 JSON 읽기(1회 이전용)
+    TripDatabase.kt         # SQLiteOpenHelper(car-scanner.db) — trips·trip_points 스키마와 저장소
+    TripExport.kt           # 주행 + 경로를 서버·외부 DB로 옮길 JSON 형태
+    TripRoute.kt            # 경로 점 고르기(5초·30m/15m), 경로 버퍼, 데모 가상 경로
+    TripSpeedMap.kt         # 속도→5단계 색, 구간 선분, 지도 범위, 솎아 내기
+    TripFormat.kt           # 출발~도착 시각 문구 (단위 테스트 대상)
     DiagState.kt            # 마지막 DTC·모니터 결과(계기판 줄이 같이 읽음)
   ui/                       # 화면 (전부 코드로 그린 뷰 + Canvas 아이콘·게이지)
     MainActivity.kt         # 단일 셸: 고정 헤더 + 4탭 내비게이션 + 테마
@@ -158,6 +203,7 @@ app/src/main/java/com/leejimin/carscanner/
     Charts.kt               # 반원 RPM 아크, 스파크라인, 레일, 스위치
     Icons.kt                # 이모지 대신 Canvas로 그리는 Lucide풍 아이콘
     Theme.kt                # 다크/라이트 토큰 + Prefs 저장
+    TripMapDialog.kt        # 주행 경로 지도(전체 화면 WebView + 내장 Canvas)
 ```
 
 
@@ -195,6 +241,9 @@ app/src/main/java/com/leejimin/carscanner/
 - 실차 ECU·실제 ELM327로의 연동은 이 빌드 환경에서 검증하지 못했습니다 (데모 모드로만 동작 확인).
 - 1.2.0의 새 UI는 실기기·에뮬레이터에서 렌더링을 확인하지 못했습니다(이 환경에는 에뮬레이터가 없고,
   Robolectric도 AAR 의존성이라 순수 SDK 빌더에서는 띄울 수 없습니다). 화면 구성은 코드로만 검토했습니다.
+- 1.2.1의 경로 지도(WebView)도 실기기에서 띄워 보지 못했습니다. 대신 `scripts/check-map-html.py`가
+  앱과 같은 HTML/스크립트를 뽑아 QuickJS + 가짜 Canvas로 실행해, 확대·경로 배치·다섯 단계 색·핀·오프라인 폴백이
+  동작하는지 확인합니다(타일 이미지의 실제 로딩은 실기기에서 확인 필요).
 - GPS 출발·도착 지점은 실제 주행에서 검증하지 못했습니다. 3G/LTE 실내 지오코딩 실패 시 좌표 요약이 남습니다.
 - Wi-Fi 어댑터는 `192.168.0.10:35000` 기본값이며, 폰이 어댑터 AP에 붙어 있어야 합니다.
 - CSV는 Android 10 이상에서 `Downloads/CarScanner/`로 내보내고 공유 시트를 띄웁니다.

@@ -1,10 +1,11 @@
 package com.leejimin.carscanner.core
 
-import android.content.Context
-
 /**
- * 이 기기에 남기는 주행 한 건. 가계부(서버) 전송 형식과 별개로, 출발·도착 지명까지 함께 보관한다.
- * 서버 `tools_car_sync` JSON 스펙은 건드리지 않는다.
+ * 이 기기에 남기는 주행 한 건. 가계부(서버) 전송 형식과 별개로, 출발·도착 지명과 최고·평균 속도까지
+ * 함께 보관한다. 서버 `tools_car_sync` JSON 스펙은 건드리지 않는다.
+ *
+ * `demo`는 데모 주행으로 만든 기록이라는 표시다. 데모 기록도 지도로 볼 수 있게 이 기기에 남기지만,
+ * 가계부(서버)에는 올리지 않고 목록에서도 배지로 구분한다.
  */
 data class TripRecord(
     val startedAtMs: Long,
@@ -13,16 +14,28 @@ data class TripRecord(
     val odometerKm: Int? = null,
     val avgFuelKmL: Double? = null,
     val startPlace: String? = null,
-    val endPlace: String? = null
+    val endPlace: String? = null,
+    val maxSpeedKmh: Double? = null,
+    val avgSpeedKmh: Double? = null,
+    val demo: Boolean = false,
+    /** 서버·외부 DB와 맞추는 UUID. 비어 있으면 시작 시각으로 만든다([TripIds]). */
+    val clientId: String? = null,
+    /** 경로 점을 서버로 올렸는지(`trips.route_synced`). */
+    val routeSynced: Boolean = false
 ) {
     fun payload(): Map<String, Any?> = linkedMapOf(
+        "clientId" to (clientId ?: TripIds.forTrip(startedAtMs)),
         "startedAtMs" to startedAtMs,
         "endedAtMs" to endedAtMs,
         "distanceKm" to round(distanceKm, 2),
         "odometerKm" to odometerKm,
         "avgFuelKmL" to avgFuelKmL?.let { round(it, 2) },
         "startPlace" to startPlace,
-        "endPlace" to endPlace
+        "endPlace" to endPlace,
+        "maxSpeedKmh" to maxSpeedKmh?.let { round(it, 1) },
+        "avgSpeedKmh" to avgSpeedKmh?.let { round(it, 1) },
+        "demo" to demo,
+        "routeSynced" to routeSynced
     )
 
     /** 차계부 주행 기록 목록의 제목. 지명을 못 받았으면 아는 쪽만 쓴다. */
@@ -39,6 +52,10 @@ data class TripRecord(
             }
         }
 
+    /** 주행 시간(초). 시계가 거꾸로 가도 0 아래로 내려가지 않는다. */
+    val seconds: Long
+        get() = ((endedAtMs - startedAtMs) / 1000L).coerceAtLeast(0L)
+
     companion object {
         fun from(source: Map<String, Any?>): TripRecord? {
             val started = Values.long(source, "startedAtMs") ?: return null
@@ -50,19 +67,22 @@ data class TripRecord(
                 odometerKm = Values.int(source, "odometerKm"),
                 avgFuelKmL = Values.double(source, "avgFuelKmL"),
                 startPlace = Values.string(source, "startPlace"),
-                endPlace = Values.string(source, "endPlace")
+                endPlace = Values.string(source, "endPlace"),
+                maxSpeedKmh = Values.double(source, "maxSpeedKmh"),
+                avgSpeedKmh = Values.double(source, "avgSpeedKmh"),
+                demo = Values.bool(source, "demo") ?: false,
+                clientId = Values.string(source, "clientId"),
+                routeSynced = Values.bool(source, "routeSynced") ?: false
             )
         }
     }
 }
 
 /**
- * 로컬 주행 기록의 JSON 변환. Android 없이 시험할 수 있게 저장소와 분리해 둔다.
- * 최신 기록이 앞에 오고, 같은 시작 시각은 한 번만 남는다.
+ * 1.2.0까지 이 기기의 주행 기록을 담던 `SharedPreferences` JSON(`car-scanner-trips`)의 변환.
+ * 지금은 [TripStore]가 처음 열릴 때 한 번 옮겨 오는 용도로만 쓴다.
  */
 object TripHistoryCodec {
-
-    const val MAX_RECORDS = 60
 
     fun decode(raw: String?): List<TripRecord> {
         if (raw.isNullOrBlank()) return emptyList()
@@ -77,37 +97,4 @@ object TripHistoryCodec {
     }
 
     fun encode(records: List<TripRecord>): String = Json.write(records.map { it.payload() })
-
-    /** 새 기록을 맨 앞에 넣고 오래된 것부터 잘라 낸다. 같은 시작 시각은 새 값으로 바꾼다. */
-    fun add(existing: List<TripRecord>, record: TripRecord): List<TripRecord> {
-        val merged = ArrayList<TripRecord>(existing.size + 1)
-        merged.add(record)
-        for (item in existing) {
-            if (item.startedAtMs == record.startedAtMs) continue
-            merged.add(item)
-        }
-        val sorted = merged.sortedByDescending { it.startedAtMs }
-        return if (sorted.size > MAX_RECORDS) sorted.subList(0, MAX_RECORDS).toList() else sorted
-    }
-}
-
-/** 이 기기에 최근 주행을 남겨 두는 곳(SharedPreferences JSON). */
-class TripHistoryStore(context: Context) {
-
-    private val sp = context.applicationContext.getSharedPreferences("car-scanner-trips", Context.MODE_PRIVATE)
-
-    fun all(): List<TripRecord> = TripHistoryCodec.decode(sp.getString(KEY, null))
-
-    fun add(record: TripRecord) {
-        val next = TripHistoryCodec.add(all(), record)
-        sp.edit().putString(KEY, TripHistoryCodec.encode(next)).apply()
-    }
-
-    fun clear() {
-        sp.edit().remove(KEY).apply()
-    }
-
-    private companion object {
-        const val KEY = "records"
-    }
 }

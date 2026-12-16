@@ -14,15 +14,13 @@ import com.leejimin.carscanner.core.CarSync
 import com.leejimin.carscanner.core.FuelFill
 import com.leejimin.carscanner.core.MaintenanceItem
 import com.leejimin.carscanner.core.Prefs
-import com.leejimin.carscanner.core.TripHistoryStore
+import com.leejimin.carscanner.core.TripFormat
 import com.leejimin.carscanner.core.TripRecord
+import com.leejimin.carscanner.core.TripStore
 import com.leejimin.carscanner.core.Vehicle
-import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
-import java.util.Date
-import java.util.Locale
 
 /**
  * 3번 탭 — 차계부.
@@ -179,22 +177,26 @@ class CarBookPage(host: MainActivity) : TabPage(host) {
     private fun renderTrips() {
         if (!::tripsPane.isInitialized) return
         tripsPane.removeAllViews()
-        val local = runCatching { TripHistoryStore(host).all() }.getOrDefault(emptyList())
-        val header = sectionHeader("이 기기 주행 기록", if (local.isEmpty()) null else "지우기") {
-            confirmDialog("주행 기록 지우기", "이 기기에 남은 주행 기록 ${local.size}건을 지웁니다. 가계부에 저장된 기록은 그대로 남습니다.", "지우기") {
-                TripHistoryStore(host).clear()
+        val local = runCatching { TripStore(host).all() }.getOrDefault(emptyList())
+        val header = sectionHeader(
+            "이 기기 주행 기록" + if (local.isEmpty()) "" else " · ${local.size}건",
+            if (local.isEmpty()) null else "지우기"
+        ) {
+            confirmDialog("주행 기록 지우기", "이 기기에 남은 주행 기록 ${local.size}건과 경로를 지웁니다. 가계부에 저장된 기록은 그대로 남습니다.", "지우기") {
+                runCatching { TripStore(host).clear() }
                 renderTrips()
             }
         }
         tripsPane.addView(header)
         if (local.isEmpty()) {
-            tripsPane.addView(hintText("OBD로 주행하고 연결을 해제하면 출발지 → 도착지가 여기에 남습니다."))
+            tripsPane.addView(hintText("OBD로 주행하고 연결을 해제하면 출발지 → 도착지와 속도별 경로가 여기에 영구히 남습니다. 기록을 누르면 지도로 볼 수 있어요. (데모 모드로도 확인할 수 있습니다)"))
         } else {
             val group = listGroup()
             for (record in local) {
                 group.row(tripRow(record))
             }
             tripsPane.addView(group)
+            tripsPane.addView(hintText("기록을 누르면 속도별 색으로 그린 주행 경로를 봅니다. 기록 수 제한은 없고, 지우기 전까지 이 기기에 남습니다."))
         }
 
         val data = dashboard
@@ -222,7 +224,7 @@ class CarBookPage(host: MainActivity) : TabPage(host) {
 
     private fun tripRow(record: TripRecord): LinearLayout {
         val details = ArrayList<String>()
-        details.add(friendlyTime(record.startedAtMs))
+        details.add(TripFormat.range(record.startedAtMs, record.endedAtMs))
         record.avgFuelKmL?.let { details.add("평균 %.1f km/L".format(it)) }
         record.odometerKm?.let { details.add("%,d km".format(it)) }
         return listRow(
@@ -231,21 +233,18 @@ class CarBookPage(host: MainActivity) : TabPage(host) {
             icon = Icon.CAR,
             value = "%.1f".format(record.distanceKm),
             unit = "km",
-            valueColor = Palette.ACCENT
-        )
+            valueColor = Palette.ACCENT,
+            badgeText = if (record.demo) "데모" else null,
+            badgeColor = Palette.AMBER,
+            chevron = true,
+            subMaxLines = 2
+        ) { openTripMap(record) }
     }
 
-    private fun friendlyTime(epochMs: Long): String {
-        if (epochMs <= 0L) return ""
-        val zone = ZoneId.of("Asia/Seoul")
-        val date = java.time.Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
-        val today = LocalDate.now(zone)
-        val stamp = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date(epochMs))
-        return when (date) {
-            today -> "오늘 $stamp"
-            today.minusDays(1) -> "어제 $stamp"
-            else -> "%d.%02d %s".format(date.monthValue, date.dayOfMonth, stamp)
-        }
+    /** 기록을 누르면 속도별 색 경로 지도가 열린다. 경로 점이 없으면 요약만 보여 준다. */
+    private fun openTripMap(record: TripRecord) {
+        val points = runCatching { TripStore(host).points(record.startedAtMs) }.getOrDefault(emptyList())
+        TripMapDialog(host).show(record, points) { renderTrips() }
     }
 
     // ------------------------------------------------------------------ 소모품
@@ -506,6 +505,8 @@ class CarBookPage(host: MainActivity) : TabPage(host) {
     override fun onShown() {
         if (!::odoFigure.isInitialized) return
         odoFigure.text = odoText()
+        // 주행이 끝나고 돌아오면 새 기록이 바로 보이게 다시 그린다.
+        renderTrips()
         if (CarSync.isLinked(host) && dashboard == null) load()
     }
 }

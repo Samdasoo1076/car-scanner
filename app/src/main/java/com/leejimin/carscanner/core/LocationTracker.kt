@@ -18,13 +18,16 @@ import kotlin.math.sqrt
 /**
  * 위치 수집 주기와 지오코딩 빈도. Android 없이 시험할 수 있게 따로 둔다.
  *
- * 배터리를 아끼려고 10초·50m보다 자주 위치를 받지 않고, 역지오코딩은 250m 이상 움직였거나
- * 45초가 지났을 때만 다시 한다(같은 자리에서 지명을 반복 조회하지 않는다).
+ * 경로를 그리려면 10초·50m로는 성기므로 **5초·30m** 간격으로 받는다. 받은 좌표를 모두 점으로
+ * 남기지는 않고(정차 중 중복 방지) [TripRoute]가 15m 이상 움직인 것만 고른다.
+ *
+ * 역지오코딩은 250m 이상 움직였거나 45초가 지났을 때만 다시 한다(같은 자리에서 지명을 반복 조회하지 않는다).
  */
 object LocationPolicy {
 
-    const val UPDATE_INTERVAL_MS = 10_000L
-    const val UPDATE_DISTANCE_M = 50f
+    /** 경로 점을 받는 간격. [TripRoute.SAMPLE_INTERVAL_MS]와 같은 5초. */
+    const val UPDATE_INTERVAL_MS = 5_000L
+    const val UPDATE_DISTANCE_M = 30f
     const val GEOCODE_MIN_MOVE_M = 250.0
     const val GEOCODE_MIN_INTERVAL_MS = 45_000L
 
@@ -67,15 +70,18 @@ object TripLocation {
     @Volatile private var lastStartPlace: String? = null
     @Volatile private var lastEndPlace: String? = null
 
-    /** 위치 권한이 있으면 수집을 시작한다. 권한이 없으면 아무것도 하지 않고 false. */
-    fun start(context: Context): Boolean {
+    /**
+     * 위치 권한이 있으면 수집을 시작한다. 권한이 없으면 아무것도 하지 않고 false.
+     * @param speedProvider 그 시점의 OBD 속도(km/h). GPS가 속도를 안 주거나 어긋날 때 이 값을 쓴다.
+     */
+    fun start(context: Context, speedProvider: (() -> Double?)? = null): Boolean {
         stop()
         lastStartPlace = null
         lastEndPlace = null
         val app = context.applicationContext
         if (!hasPermission(app)) return false
         val manager = app.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
-        val created = Tracker(app, manager)
+        val created = Tracker(app, manager, speedProvider)
         if (!created.start()) return false
         tracker = created
         return true
@@ -98,11 +104,26 @@ object TripLocation {
     /** 마지막으로 잡힌 지점. */
     fun endPlace(): String? = tracker?.endPlace ?: lastEndPlace
 
+    /**
+     * 이번 연결에서 모은 경로 점. 주행을 마감하면서 부르므로, 마지막으로 받은 좌표가 아직 점이
+     * 아니면 도착 지점으로 덧붙여 준다. 위치 권한이 없었으면 빈 목록.
+     */
+    fun points(): List<TripPoint> = tracker?.path() ?: emptyList()
+
     fun hasPermission(context: Context): Boolean =
         context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-    private class Tracker(private val app: Context, private val manager: LocationManager) : LocationListener {
+    private class Tracker(
+        private val app: Context,
+        private val manager: LocationManager,
+        private val speedProvider: (() -> Double?)?
+    ) : LocationListener {
+
+        /** 위치 콜백이 모으는 경로 점(5초·30m로 받고 15m 이상 움직인 것만 남긴다). */
+        private val recorder = TripPathRecorder()
+
+        fun path(): List<TripPoint> = recorder.snapshotWithLast()
 
         @Volatile var startPlace: String? = null
             private set
@@ -163,6 +184,10 @@ object TripLocation {
             val now = System.currentTimeMillis()
             lastLat = lat
             lastLon = lon
+            // 경로 점: 속도는 OBD(0x0D)를 먼저 쓰고, 아직 없으면 GPS 속도를 쓴다.
+            val obd = runCatching { speedProvider?.invoke() }.getOrNull()
+            val speedKmh = obd ?: if (location.hasSpeed()) location.speed * 3.6 else 0.0
+            recorder.offer(lat, lon, speedKmh, now)
             val first = firstLat == null
             if (first) {
                 firstLat = lat

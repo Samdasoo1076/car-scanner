@@ -109,8 +109,8 @@ class LocationPolicyTest {
     }
 
     @Test
-    fun `수집 주기는 10초 50m 저전력`() {
-        assertEquals(10_000L, LocationPolicy.UPDATE_INTERVAL_MS)
-        assertEquals(50f, LocationPolicy.UPDATE_DISTANCE_M)
+    fun `수집 주기는 5초 30m (경로 기록용)`() {
+        assertEquals(5_000L, LocationPolicy.UPDATE_INTERVAL_MS)
+        assertEquals(30f, LocationPolicy.UPDATE_DISTANCE_M)
     }
 }

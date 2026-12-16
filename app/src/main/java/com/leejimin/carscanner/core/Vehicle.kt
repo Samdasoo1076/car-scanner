@@ -111,6 +111,9 @@ object Vehicle {
 
     val trip = TripComputer()
 
+    /** 데모 주행의 가상 경로(가락동 → 잠실). 차 없이도 지도 화면을 확인할 수 있게 한다. */
+    private val demoRoute = DemoRoute()
+
     /** 주행 중 배터리·냉각수·경고등. 연결을 시작할 때 비운다. */
     val health = TripHealth()
 
@@ -176,8 +179,14 @@ object Vehicle {
         status = Status(Phase.CONNECTING, "어댑터에 연결하는 중…", demo = spec.kind == TransportKind.DEMO,
             transportLabel = spec.describe())
         dispatchStatus()
-        // 출발·도착 지점: 연결되어 있는 동안에만 저전력으로 위치를 받는다. 데모는 위치를 쓰지 않는다.
-        if (spec.kind == TransportKind.DEMO) TripLocation.stop() else TripLocation.start(appContext)
+        // 출발·도착 지점과 경로: 연결되어 있는 동안에만 저전력으로 위치를 받는다. 데모는 가상 경로를 쓴다.
+        if (spec.kind == TransportKind.DEMO) {
+            TripLocation.stop()
+            demoRoute.reset()
+        } else {
+            // 속도는 OBD(0x0D) 값을 경로 점에 함께 남긴다.
+            TripLocation.start(appContext) { currentSpeedKmh() }
+        }
         // 앱을 백그라운드로 보내도(T맵 등) 연결이 끊기지 않도록 포그라운드 서비스를 띄운다.
         if (Prefs(appContext).keepAlive) VehicleKeepAliveService.start(appContext)
         worker = Thread({
@@ -297,25 +306,31 @@ object Vehicle {
     }
 
     /**
-     * 주행을 이 기기의 주행 기록(출발지 → 도착지)에 남긴다. 가계부 연결 여부와 상관없이 남기고,
-     * 데모 주행은 실제 기록으로 남기지 않는다. 위치는 호출 직전까지 살아 있어야 한다.
+     * 주행을 이 기기의 주행 기록(출발지 → 도착지 + 속도별 경로)에 남긴다. 가계부 연결 여부와 상관없이
+     * 남기고, 데모 주행은 가상 경로로 남기되 서버에는 올리지 않는다([queueFinishedTrip]이 건너뛴다).
+     * 위치·경로는 호출 직전까지 살아 있어야 한다.
      */
     private fun saveLocalTrip() {
         val context = appContext ?: return
-        if (status.demo) return
         if (trip.distanceKm < TripOdometerSync.MIN_TRIP_KM) return
         if (trip.startedAtMs == lastLocalTripStart) return
         lastLocalTripStart = trip.startedAtMs
+        val demo = status.demo
+        val points = if (demo) demoRoute.points() else TripLocation.points()
         val record = TripRecord(
             startedAtMs = trip.startedAtMs,
             endedAtMs = trip.endedAtMs,
             distanceKm = trip.distanceKm,
-            odometerKm = odometerKm,
+            // 데모의 총 주행거리(92,810km)는 가짜 값이라 기록에 넣지 않는다.
+            odometerKm = if (demo) null else odometerKm,
             avgFuelKmL = trip.averageKilometersPerLiter,
-            startPlace = TripLocation.startPlace(),
-            endPlace = TripLocation.endPlace()
+            startPlace = if (demo) DemoRoute.START_PLACE else TripLocation.startPlace(),
+            endPlace = if (demo) DemoRoute.END_PLACE else TripLocation.endPlace(),
+            maxSpeedKmh = trip.maxSpeedKmh.takeIf { it > 0.0 },
+            avgSpeedKmh = trip.averageSpeedKmh,
+            demo = demo
         )
-        runCatching { TripHistoryStore(context).add(record) }
+        runCatching { TripStore(context).add(record, points) }
     }
 
     /**
@@ -491,6 +506,8 @@ object Vehicle {
                 val dt = ((now - lastSampleAt) / 1000.0).coerceIn(0.0, 5.0)
                 lastSampleAt = now
                 trip.onSample(sample.values[0x0D], sample.values[0x0C], sample.fuelRateLph, dt)
+                // 데모는 GPS 대신 가상 경로(가락동 → 잠실)를 같은 속도로 움직인다.
+                if (status.demo) demoRoute.onSample(sample.values[0x0D], dt, System.currentTimeMillis())
                 health.onSample(sample.voltage, sample.values[0x05], sample.monitor)
                 synchronized(recordingLock) { recorder?.append(sample) }
                 dispatchSample(sample)
@@ -595,6 +612,9 @@ object Vehicle {
 
     /** 센서 목록 화면이 보여 줄 값. 폴링이 마지막으로 읽은 값이다. */
     fun latestValue(pid: Int): Double? = synchronized(latest) { latest[pid] }
+
+    /** 지금의 OBD 속도(km/h). 경로 점의 색을 정하는 값이다. */
+    fun currentSpeedKmh(): Double? = latestValue(0x0D)
 
     private fun dispatchStatus() {
         val snapshot = status

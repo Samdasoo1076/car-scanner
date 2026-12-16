@@ -1,8 +1,11 @@
-# 검증 기록 — Car Scanner 1.2.0 (feat/cluster-ui)
+# 검증 기록 — Car Scanner 1.2.1 (feat/cluster-ui)
 
 빌드 환경: Linux 컨테이너, JDK 17.0.21.1+2, Android SDK Platform 35, build-tools 35.0.0,
 Kotlin 컴파일러 2.0.21 (`work/airpods-battery/.tools` 공유). **실기기·에뮬레이터·차량 ECU 없음**
 (이 SDK에는 emulator·platform-tools가 없습니다).
+
+1.2.1 = 1.2.0(`80e3917`) 위에 ① 주행 기록 SQLite 영구 저장, ② 주행 중 GPS+OBD 경로 점 수집,
+③ 차계부 주행 기록 줄의 출발·도착 시각, ④ 속도별 색 경로 지도, ⑤ 데모 가상 경로를 얹은 판입니다.
 
 ## 1. 빌드
 
@@ -11,6 +14,7 @@ python3 scripts/build-apk.py
 1/6 Compile Android resources
 2/6 Compile application
 3/6 Compile and run unit tests
+OK (218 tests)
 4/6 Convert application to DEX
 5/6 Align and sign APK
 6/6 Verify APK
@@ -18,89 +22,97 @@ Verifies
 Verified using v2 scheme (APK Signature Scheme v2): true
 Verified using v3 scheme (APK Signature Scheme v3): true
 Number of signers: 1
-Created /workspace/work/car-scanner/dist/app-debug.apk (969108 bytes)
+Created /workspace/work/car-scanner/dist/app-debug.apk (993684 bytes)
 ```
 
-서명은 기존 `keystore/debug.keystore`(`CN=Android Debug`)를 그대로 써서 1.0.0~1.1.3 위에 덮어 설치할 수 있습니다.
+서명은 기존 `keystore/debug.keystore`(`CN=Android Debug`)를 그대로 써서 1.0.0~1.2.0 위에 덮어 설치할 수 있습니다.
 
 ## 2. 단위 테스트 (JUnit 4.13.2)
 
 ```
 JUnit version 4.13.2
-OK (181 tests)
+OK (218 tests)
 ```
 
-기존 150건은 그대로 통과하고, 1.2.0에서 **31건을 새로 추가**했습니다.
+1.2.0의 181건 중 60건 제한을 검사하던 1건을 새 동작(제한 없음)에 맞게 바꾸고, **37건을 새로 추가**했습니다.
 
 | 테스트 클래스 | 건수 | 검증 내용 |
 | --- | --- | --- |
-| `ProtocolTest` | 18 | (1.1.3 그대로) hex·에코·SEARCHING·NUL 정리, ISO-TP 멀티프레임, DTC 페이로드 |
-| `PidAndDtcTest` | 25 | (그대로) PID 디코딩, 지원 비트맵, DTC 문자 변환, 사전 |
-| `AnalyticsTest` | 16 | (그대로) MAF/Speed-Density 연비, 트립 누적, 가속 타이머, 준비 상태 |
-| `DemoSessionTest` | 13 | (그대로) 데모 ELM327 응답, PID·DTC·VIN·프리즈 통합 |
-| `CarSyncTest` | 13 | (그대로) JSON 인코더·파서, 주행 스냅샷, 대기열, 차계부 응답 |
-| `DrivingLoopTest` | 9 | (그대로) 46초 주행 루프 |
-| `ClusterOdometerTest` | 25 | (그대로) 7C6 Flow Control·7E0 폴백·헤더 복구 |
-| `KeepAliveTest` | 21 | (그대로) 백그라운드 폴링 모드·핵심 PID·침묵 정리 |
-| `TripSyncTest` | 10 | (그대로) 주행 종료 업로드·총 주행거리 판단 |
-| **`PlaceNameTest`** (신규) | 8 | 주소 조각 → `송파구 가락동` 같은 짧은 지명, 주소 한 줄에서도 같은 결과, 동/구/도로명만 있을 때, 숫자·국가명 제외, 좌표 요약(소수 3자리) |
-| **`LocationPolicyTest`** (신규) | 7 | 하버사인 거리(위도 0.01°≈1.1km), 첫 좌표는 항상 조회, 제자리에서는 재조회 안 함, 250m 이동 시 재조회, 45초 경과 시 재조회, 수집 주기 10초·50m |
-| **`TripHistoryTest`** (신규) | 10 | 로컬 주행 기록 JSON 왕복, 최신 우선 정렬, 같은 시작 시각 1건, 60건 제한, `출발지 → 도착지` 제목(한쪽만/동일/없음), 로컬 전용 필드만 사용(`startedAt` 없음) |
-| **`ThemeTest`** (신규) | 6 | 기본 다크, dark↔light 전환, 다크/라이트 명암, 강조색 변화, 예전 이름(SURFACE·STROKE·ORANGE) 호환 |
+| `ProtocolTest`·`PidAndDtcTest`·`AnalyticsTest`·`DemoSessionTest`·`CarSyncTest`·`DrivingLoopTest`·`ClusterOdometerTest`·`KeepAliveTest`·`TripSyncTest`·`ThemeTest` | 150 | (1.2.0 그대로) 프로토콜·PID·DTC·연비·데모·동기화·계기판 주행거리·연결 유지·테마 |
+| `PlaceNameTest` | 8 | 지명 만들기 + 위치 정책. 수집 주기를 10초·50m → **5초·30m**(경로 기록용)로 바꾼 것 반영 |
+| `LocationPolicyTest` | 7 | 하버사인 거리, 첫 좌표 조회, 250m/45초 재조회 규칙 (그대로) |
+| `TripHistoryTest` | 10 | 1.2.0 SharedPreferences JSON 읽기(1회 이전용) 왕복·정렬, `출발지 → 도착지` 제목, 저장 필드(`demo`·`maxSpeedKmh`·`clientId`·`routeSynced`), 주행 시간. 60건 제한 검사는 제거 |
+| **`TripDatabaseTest`** | 8 | `car-scanner.db` 이름·버전, `trips` 필수 13개 컬럼(`client_id`·`route_synced` 포함), `started_at_ms` UNIQUE, `trip_points` 7개 컬럼, `idx_trip_points_trip`·`idx_trips_client`, 자동 삭제(LIMIT/DELETE) 없음, 1회 이전 플래그 |
+| **`TripRouteTest`** | 11 | 첫 점 항상 기록, 정차 중(15m 미만) 중복 방지, 30m 이상 즉시 기록, 30m 미만은 5초 후, 순번(seq), 도착 점 덧붙임, 음수·NaN 속도 0 처리, 갱신 주기 5초·30m, 데모 경로(가락동→잠실 2.4km) 보간·랩, 데모 주행이 속도대로 점을 만드는지 |
+| **`TripMapTest`** | 13 | 속도 5단계 색 경계(0/20/40/60/80), 음수·NaN, 범례 순서, 선분 속도=두 점 평균·색, 지도 범위·최소 폭, 5,000점→1,000점 솎아 내기(첫·마지막 보존), `오늘 08:42 ~ 09:06 (24분)`·자정 넘김·월일 표기, 걸린 시간 문구 |
+| **`TripExportTest`** | 5 | `client_id` 고정 UUID(같은 시작 시각=같은 값, 36자), JSON 한 건에 머리+`points` 배열, JSON 왕복, 지정 id·`route_synced` 반영, 저장 형식 필드 |
 
 실행 로그: `build/apk/unit-tests.txt`
 
-**Robolectric 뷰 인플레이션 테스트는 넣지 못했습니다.** 이 저장소의 기준 빌더는 AAR을 링크하지 않고
-`android.jar` 스텁으로 컴파일한 뒤 일반 `JUnitCore`로 실행하므로, 실제 View를 만들면 `Stub!` 예외가 납니다.
-`Robolectric`·`androidx.test`·`android-all`은 AAR/대용량 jar라 `scripts/build-apk.py`의 전제(순수 SDK, libs/ jar만 링크)와
-맞지 않습니다. 대신 화면이 쓰는 순수 로직(지명·위치 정책·주행 기록·테마 토큰)을 단위 테스트로 덮었습니다.
+**SQLite 파일 자체는 JVM에서 열지 못합니다.** 기준 빌더는 `android.jar` 스텁으로 컴파일한 뒤 일반 `JUnitCore`로
+돌리므로 `SQLiteOpenHelper`/`ContentValues`가 `Stub!`입니다. 그래서 DB는 ① 스키마 SQL 계약, ② 저장 전에
+계산되는 값(경로 점 필터·속도 색·구간·시각 문구·UUID·JSON)을 나눠 검증했습니다.
 
-## 3. 매니페스트 / APK 검증 (`aapt dump badging`, `apksigner`)
+## 3. 경로 지도 렌더 확인 (실기기 대신 스크립트로)
+
+`scripts/check-map-html.py`가 `TripMapDialog.kt`의 **실제 HTML 템플릿·스크립트를 그대로 뽑아**, Kotlin과 같은
+치환 규칙으로 샘플 경로(79점, 0~110 km/h)를 채운 뒤 QuickJS + 기록형 가짜 Canvas에서 실행합니다.
 
 ```
-package: name='com.leejimin.carscanner' versionCode='6' versionName='1.2.0'
+ONLINE  {"zoom":14,"w":390,"h":600,"minX":92,"maxX":298,"minY":151,"maxY":449,
+         "lineTo":156,"strokes":74,"arcs":4,"images":6,"texts":3,
+         "colors":["#FBBF24","#34D399","#38BDF8","#FB923C","#F87171", ...],
+         "labels":["출발","도착","© OpenStreetMap · © CARTO"],"offline":false,"loaded":6,"failed":0}
+OFFLINE {..., "images":0, "failed":6, "offline":true, "labels":[...,"오프라인 · 격자 지도"]}
+problems: none
+```
+
+확인한 것:
+
+- 자리표시자(`$PATH` 등)가 하나도 남지 않고 스크립트가 예외 없이 실행된다.
+- `fit()`이 줌 14를 고르고, 경로 전체가 화면(390×600) 안에 들어온다(92~298 × 151~449).
+- 선분 73개(79점)에 다섯 단계 색이 모두 쓰이고, 출발·도착 핀 4개(그림자+본체)와 라벨이 그려진다.
+- 타일이 로드되면 이미지 6장을 깔고, 모두 실패하면 `offline`이 켜져 격자 위에 경로만 그리고
+  `오프라인 · 격자 지도`를 표시한다(이때도 선분은 그대로).
+- 샘플 HTML은 `build/map-sample.html`(저장소 미포함)에 남습니다.
+
+실제 `WebView`의 픽셀·타일 로딩·핀치/스크롤 감각은 실기기에서 확인해야 합니다(아래 5번).
+
+## 4. 매니페스트 / APK 검증 (`aapt dump badging`, `apksigner`)
+
+```
+package: name='com.leejimin.carscanner' versionCode='7' versionName='1.2.1'
 sdkVersion:'26'  targetSdkVersion:'35'
-uses-permission: name='android.permission.BLUETOOTH' maxSdkVersion='30'
-uses-permission: name='android.permission.BLUETOOTH_ADMIN' maxSdkVersion='30'
-uses-permission: name='android.permission.ACCESS_FINE_LOCATION'
-uses-permission: name='android.permission.ACCESS_COARSE_LOCATION'
-uses-permission: name='android.permission.BLUETOOTH_SCAN'
-uses-permission: name='android.permission.BLUETOOTH_CONNECT'
-uses-permission: name='android.permission.INTERNET'
-uses-permission: name='android.permission.ACCESS_NETWORK_STATE'
-uses-permission: name='android.permission.FOREGROUND_SERVICE'
-uses-permission: name='android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE'
-uses-permission: name='android.permission.POST_NOTIFICATIONS'
+uses-permission: BLUETOOTH(maxSdk 30) · BLUETOOTH_ADMIN(maxSdk 30) · ACCESS_FINE_LOCATION ·
+                 ACCESS_COARSE_LOCATION · BLUETOOTH_SCAN(neverForLocation) · BLUETOOTH_CONNECT ·
+                 INTERNET · ACCESS_NETWORK_STATE · FOREGROUND_SERVICE ·
+                 FOREGROUND_SERVICE_CONNECTED_DEVICE · POST_NOTIFICATIONS
+application-debuggable
 ```
 
-- 액티비티는 `MainActivity` 하나이고, `HudActivity`와 1.1.3의 화면별 액티비티 11개는 **매니페스트와 코드에서 모두 제거**했습니다
-  (`classes.dex`에 `HudActivity` 문자열 없음).
-- `ACCESS_FINE_LOCATION`의 `maxSdkVersion="30"` 제한을 없애고 `ACCESS_COARSE_LOCATION`을 추가했습니다(출발·도착 지점).
-  `BLUETOOTH_SCAN`의 `neverForLocation`은 그대로 둡니다(위치는 블루투스가 아니라 GPS로만 받음).
+- 권한은 1.2.0과 동일합니다(새 권한 없음). 경로 지도 타일은 기존 `INTERNET`을 씁니다.
 - `apksigner verify --verbose`: v2·v3 서명 유효, 서명자 1명. `zipalign -c 4`: 정렬 정상.
+- DEX 확인: `TripDatabase`·`TripSchema`·`TripStore`·`TripPoint`·`TripExport`·`TripIds`·`TripRoute`·
+  `TripPathRecorder`·`TripSpeeds`·`TripPath`·`TripFormat`·`TripMapDialog`가 들어 있고,
+  옛 `TripHistoryStore` 문자열은 **0건**(완전히 교체됨).
 
 ### 산출물
 
 | 항목 | 값 |
 | --- | --- |
-| APK | `/workspace/downloads/car-scanner-1.2.0-preview.apk` (969,108 bytes) |
-| SHA-256 | `37ebaebae660f3f8504b2a2be456cc4fddbd082fe8c71a29eb306533a139d388` |
-| 소스 | `feat/cluster-ui` HEAD (1.2.0, main `5e6cafa` 위) |
-| versionCode / versionName | 6 / 1.2.0 |
-| 서명 | debug keystore (CN=Android Debug) — 1.1.3 위에 덮어 설치 가능 |
-
-## 4. 1.1.3 기능 유지 확인 (코드 경로)
-
-- 7C6 Flow Control + 7E0 폴백: `ClusterOdometer` 손대지 않음, 진단·설정의 `계기판 총주행거리 진단 로그`에서 `lastResult`/`lastRawReply` 확인.
-- 어댑터 탈거 시 `fail()` → `saveLocalTrip()` → `queueFinishedTrip()` → 업로드 3초 대기 → 서비스 정리 순서 유지(로컬 기록만 먼저 추가).
-- 백그라운드 유지 `VehicleKeepAliveService`·`KeepAlive` 그대로, 토글은 어댑터·연동에 있음.
-- 앱을 열 때 밀린 업로드 재시도(`flushPendingUploads`)를 `MainActivity.onResume`에 다시 연결.
-- CSV 녹화·가속 테스트·DTC/프리즈프레임/모니터·RAW 콘솔·ATZ 생략·명령 간격·배기량·차량 이름·가계부 연결/차량/토큰/자동 업로드 모두 새 탭에 이식.
+| APK | `/workspace/downloads/car-scanner-1.2.1-preview.apk` (993,684 bytes) |
+| SHA-256 | `344314b5e5fcbb30f76c269a3446dfd4b17129ac4f33cf7cb959159265f62d58` |
+| 소스 | `feat/cluster-ui` HEAD (1.2.1, 1.2.0 `80e3917` 위) |
+| versionCode / versionName | 7 / 1.2.1 |
+| 서명 | debug keystore (CN=Android Debug) — 1.2.0 위에 덮어 설치 가능 |
 
 ## 5. 검증하지 못한 것
 
-- **실기기 렌더링**: 에뮬레이터가 없어 4탭 화면, 아크 게이지, 1px 리스트, 테마 전환의 실제 픽셀을 확인하지 못했습니다.
-  뷰 생성 순서·`lateinit` 접근·`LayoutParams`는 코드 검토로만 확인했습니다.
-- **실차 GPS**: 실제 주행에서 출발·도착 지명이 잡히는지, 지하주차장에서 첫 유효 좌표가 출발 지점이 되는지 미확인.
-- **지오코딩 품질**: 기기·통신 상태에 따라 `Geocoder`가 빈 목록을 주면 좌표 요약이 남습니다.
-- **서버 연동**: `tools_car_dashboard`/`tools_car_sync` 실서버 호출은 이 환경에서 하지 않았습니다(스펙 변경 없음).
+- **실기기 렌더링**: 에뮬레이터가 없어 지도 화면의 실제 픽셀, `WebView` 타일 로딩, 다크/라이트 테마 전환을
+  눈으로 확인하지 못했습니다. 위 3번은 앱과 같은 HTML/JS를 별도 엔진에서 돌린 결과입니다.
+- **실차 GPS 경로**: 실제 주행에서 5초·30m 간격 위치가 쌓이는지, 지하주차장·터널에서 점이 끊기는 모습은 미확인.
+  데모 모드는 가상 경로라 실제 GPS 품질을 대변하지 않습니다.
+- **배터리**: 연결 중 GPS 5초 주기로 인한 실제 소모는 측정하지 못했습니다(연결 해제 시 즉시 해제는 코드 경로 확인).
+- **1.2.0 기록 이전**: `SharedPreferences` → SQLite 1회 이전은 코드 경로만 확인했습니다(실기기 데이터 없음).
+- **서버 연동**: `tools_car_sync`/`car-api.php` 스펙은 그대로 두었고 실서버 호출도 하지 않았습니다.
+  경로(`trip_points`)는 아직 서버로 올리지 않습니다(`route_synced = 0`, `TripExport`로 내보낼 수만 있음).

@@ -79,9 +79,10 @@ abstract class TabPage(protected val host: MainActivity) {
         badgeColor: Int = Palette.DIM,
         trailing: android.view.View? = null,
         chevron: Boolean = false,
+        subMaxLines: Int = 1,
         onClick: (() -> Unit)? = null
     ): RowHandle = context.stateRow(
-        title, sub, icon, value, unit, valueColor, badgeText, badgeColor, trailing, chevron, onClick
+        title, sub, icon, value, unit, valueColor, badgeText, badgeColor, trailing, chevron, subMaxLines, onClick
     )
 
     protected fun listRow(
@@ -95,9 +96,10 @@ abstract class TabPage(protected val host: MainActivity) {
         badgeColor: Int = Palette.DIM,
         trailing: android.view.View? = null,
         chevron: Boolean = false,
+        subMaxLines: Int = 1,
         onClick: (() -> Unit)? = null
     ): LinearLayout = context.listRow(
-        title, sub, icon, value, unit, valueColor, badgeText, badgeColor, trailing, chevron, onClick
+        title, sub, icon, value, unit, valueColor, badgeText, badgeColor, trailing, chevron, subMaxLines, onClick
     )
 
     protected fun badge(text: String, color: Int): TextView = context.badge(text, color)

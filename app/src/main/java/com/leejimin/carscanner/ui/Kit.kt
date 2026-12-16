@@ -111,9 +111,10 @@ fun Context.listRow(
     badgeColor: Int = Palette.DIM,
     trailing: View? = null,
     chevron: Boolean = false,
+    subMaxLines: Int = 1,
     onClick: (() -> Unit)? = null
 ): LinearLayout = stateRow(
-    title, sub, icon, value, unit, valueColor, badgeText, badgeColor, trailing, chevron, onClick
+    title, sub, icon, value, unit, valueColor, badgeText, badgeColor, trailing, chevron, subMaxLines, onClick
 ).view
 
 fun Context.stateRow(
@@ -127,6 +128,7 @@ fun Context.stateRow(
     badgeColor: Int = Palette.DIM,
     trailing: View? = null,
     chevron: Boolean = false,
+    subMaxLines: Int = 1,
     onClick: (() -> Unit)? = null
 ): RowHandle {
     val row = LinearLayout(this).apply {
@@ -150,7 +152,7 @@ fun Context.stateRow(
     texts.addView(titleView)
     if (!sub.isNullOrBlank()) {
         val subView = label(sub, 12f, Palette.DIM)
-        subView.maxLines = 1
+        subView.maxLines = subMaxLines.coerceAtLeast(1)
         subView.ellipsize = TextUtils.TruncateAt.END
         texts.addView(subView)
     }
