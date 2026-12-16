@@ -84,7 +84,8 @@ uses-permission: name='android.permission.POST_NOTIFICATIONS'
 | 항목 | 값 |
 | --- | --- |
 | APK | `/workspace/downloads/car-scanner-1.2.0-preview.apk` (969,108 bytes) |
-| SHA-256 | `90e07d019577cfe82e10556492da0b6459989f85f17f9be83682d7437282466e` |
+| SHA-256 | `3b8d36243e38172243b3cecd25b62a8f239bc9ad64e098b0edaee525944dbf65` |
+| 소스 | `feat/cluster-ui` @ `758f108` (main `5e6cafa` 위) |
 | versionCode / versionName | 6 / 1.2.0 |
 | 서명 | debug keystore (CN=Android Debug) — 1.1.3 위에 덮어 설치 가능 |
 
