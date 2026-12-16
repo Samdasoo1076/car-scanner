@@ -43,6 +43,11 @@ class Prefs(context: Context) {
         get() = sp.getString("vehicle_name", "기아 더 뉴 모닝 (TA) 1.0") ?: "기아 더 뉴 모닝 (TA) 1.0"
         set(value) { sp.edit().putString("vehicle_name", value).apply() }
 
+    /** 화면 테마. 기본은 다크. "dark" 또는 "light". */
+    var theme: String
+        get() = sp.getString("theme", "dark") ?: "dark"
+        set(value) { sp.edit().putString("theme", value).apply() }
+
     var adapterName: String
         get() = sp.getString("adapter_name", "OBD2") ?: "OBD2"
         set(value) { sp.edit().putString("adapter_name", value).apply() }

@@ -4,9 +4,12 @@
     <!-- Android 11 and below: classic Bluetooth SPP needs legacy Bluetooth + location. -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
 
-    <!-- Android 12+: nearby devices. The scanner advertises no location use. -->
+    <!-- 주행 중 출발·도착 지점. 위치 권한은 OBD 연결과 별개이며, 거부해도 주행 기록은 그대로 남는다. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- Android 12+: nearby devices. 위치는 블루투스가 아니라 GPS로만 받는다. -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -22,6 +25,7 @@
 
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -34,25 +38,13 @@
             android:name=".ui.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.CarScanner">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <activity android:name=".ui.DashboardActivity" android:exported="false" />
-        <activity android:name=".ui.LiveDataActivity" android:exported="false" />
-        <activity android:name=".ui.AllSensorsActivity" android:exported="false" />
-        <activity android:name=".ui.DtcActivity" android:exported="false" />
-        <activity android:name=".ui.FreezeFrameActivity" android:exported="false" />
-        <activity android:name=".ui.EmissionsActivity" android:exported="false" />
-        <activity android:name=".ui.AccelerationActivity" android:exported="false" />
-        <activity android:name=".ui.StatisticsActivity" android:exported="false" />
-        <activity android:name=".ui.CarBookActivity" android:exported="false" />
-        <activity android:name=".ui.HudActivity" android:exported="false" />
-        <activity android:name=".ui.SettingsActivity" android:exported="false" />
-        <activity android:name=".ui.TerminalActivity" android:exported="false" />
 
         <!-- 차에 연결한 채 내비게이션(T맵)을 볼 때도 폴링과 알림을 유지한다. -->
         <service

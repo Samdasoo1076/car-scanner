@@ -116,6 +116,8 @@ object Vehicle {
 
     @Volatile private var appContext: Context? = null
     @Volatile private var lastQueuedTripStart = -1L
+    /** 이 기기(로컬 주행 기록)에 이미 저장한 주행의 시작 시각. 같은 주행을 두 번 남기지 않는다. */
+    @Volatile private var lastLocalTripStart = -1L
     /** 이번 연결에서 총 주행거리만 따로 올린 마지막 값(짧은 연결에서 중복 요청 방지). */
     @Volatile private var lastOdometerSyncAtKm = -1
 
@@ -174,6 +176,8 @@ object Vehicle {
         status = Status(Phase.CONNECTING, "어댑터에 연결하는 중…", demo = spec.kind == TransportKind.DEMO,
             transportLabel = spec.describe())
         dispatchStatus()
+        // 출발·도착 지점: 연결되어 있는 동안에만 저전력으로 위치를 받는다. 데모는 위치를 쓰지 않는다.
+        if (spec.kind == TransportKind.DEMO) TripLocation.stop() else TripLocation.start(appContext)
         // 앱을 백그라운드로 보내도(T맵 등) 연결이 끊기지 않도록 포그라운드 서비스를 띄운다.
         if (Prefs(appContext).keepAlive) VehicleKeepAliveService.start(appContext)
         worker = Thread({
@@ -247,8 +251,11 @@ object Vehicle {
         try { session?.disconnect() } catch (_: Exception) {}
         // 어댑터를 뽑아 통신이 끊긴 경우다. 포그라운드 서비스가 내려가면 백그라운드 네트워크가
         // 제한될 수 있으므로, 주행 저장과 업로드 스레드 시작을 서비스 종료보다 먼저 한다.
+        saveLocalTrip()
         val upload = queueFinishedTrip()
         waitForUpload(upload)
+        // 어댑터 탈거: 위치 리스너도 바로 해제한다(배터리).
+        TripLocation.stop()
         appContext?.let { VehicleKeepAliveService.stop(it) }
         status = status.copy(phase = Phase.ERROR, message = message)
         dispatchStatus()
@@ -269,8 +276,10 @@ object Vehicle {
         latest.clear()
         synchronized(history) { history.clear() }
         // 서비스가 내려가기 전에 주행을 대기열에 넣고 업로드를 시작한다.
+        saveLocalTrip()
         val upload = queueFinishedTrip()
         waitForUpload(upload)
+        TripLocation.stop()
         appContext?.let { VehicleKeepAliveService.stop(it) }
         status = Status(Phase.IDLE, message)
         dispatchStatus()
@@ -285,6 +294,28 @@ object Vehicle {
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
+    }
+
+    /**
+     * 주행을 이 기기의 주행 기록(출발지 → 도착지)에 남긴다. 가계부 연결 여부와 상관없이 남기고,
+     * 데모 주행은 실제 기록으로 남기지 않는다. 위치는 호출 직전까지 살아 있어야 한다.
+     */
+    private fun saveLocalTrip() {
+        val context = appContext ?: return
+        if (status.demo) return
+        if (trip.distanceKm < TripOdometerSync.MIN_TRIP_KM) return
+        if (trip.startedAtMs == lastLocalTripStart) return
+        lastLocalTripStart = trip.startedAtMs
+        val record = TripRecord(
+            startedAtMs = trip.startedAtMs,
+            endedAtMs = trip.endedAtMs,
+            distanceKm = trip.distanceKm,
+            odometerKm = odometerKm,
+            avgFuelKmL = trip.averageKilometersPerLiter,
+            startPlace = TripLocation.startPlace(),
+            endPlace = TripLocation.endPlace()
+        )
+        runCatching { TripHistoryStore(context).add(record) }
     }
 
     /**
@@ -561,6 +592,9 @@ object Vehicle {
     fun history(key: Int): List<Float> = synchronized(history) {
         history[key]?.toList() ?: emptyList()
     }
+
+    /** 센서 목록 화면이 보여 줄 값. 폴링이 마지막으로 읽은 값이다. */
+    fun latestValue(pid: Int): Double? = synchronized(latest) { latest[pid] }
 
     private fun dispatchStatus() {
         val snapshot = status

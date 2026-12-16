@@ -1,202 +1,375 @@
 package com.leejimin.carscanner.ui
 
 import android.content.pm.PackageManager
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 import com.leejimin.carscanner.core.CarSync
 import com.leejimin.carscanner.core.Prefs
 import com.leejimin.carscanner.core.TransportKind
 import com.leejimin.carscanner.core.TransportSpec
 import com.leejimin.carscanner.core.Vehicle
 
-/** Home screen: connection card and the Car Scanner style 2-column tile grid. */
-class MainActivity : CarActivity() {
+/**
+ * 앱의 유일한 화면(셸).
+ *
+ * 위에는 고정 헤더(상태 점 · 차량명 · 상태/전압/프로토콜 · 테마 · 연결 필), 아래에는 4탭 내비게이션.
+ * 탭은 액티비티를 새로 띄우지 않고 뷰만 바꾸므로 화면이 깜빡이지 않는다.
+ */
+class MainActivity : android.app.Activity(), Vehicle.Listener {
 
-    override val title: String = "Car Scanner"
-    override val subtitle: String = "OBD-II 진단 · 기아 더 뉴 모닝 (TA) 1.0"
+    lateinit var prefs: Prefs
+        private set
 
-    private lateinit var prefs: Prefs
+    private lateinit var root: LinearLayout
+    private lateinit var content: FrameLayout
+    private lateinit var navRow: LinearLayout
     private lateinit var dot: View
-    private lateinit var statusLabel: android.widget.TextView
-    private lateinit var voltageLabel: android.widget.TextView
-    private lateinit var adapterValue: android.widget.TextView
-    private lateinit var protocolValue: android.widget.TextView
-    private lateinit var vehicleValue: android.widget.TextView
-    private lateinit var connectButton: android.widget.TextView
-    private lateinit var demoButton: android.widget.TextView
-    private lateinit var footer: android.widget.TextView
-    /** 알림 권한을 묻는 동안 잠시 멈춰 둔 연결 동작. */
-    private var pendingAction: (() -> Unit)? = null
+    private lateinit var titleView: TextView
+    private lateinit var subView: TextView
+    private lateinit var connectPill: TextView
+    private lateinit var demoChip: TextView
+    private var navItems: List<LinearLayout> = emptyList()
+    private var navIcons: List<IconView> = emptyList()
+    private var navLabels: List<TextView> = emptyList()
 
-    override fun onCreateScreen() {
+    private var pages: List<TabPage> = emptyList()
+    private var tab = TAB_CLUSTER
+    private var awaitingConnect = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         prefs = Prefs(this)
-        body.addView(buildConnectionCard())
-        body.addView(spacer(14f))
-        body.addView(buildGrid())
-        body.addView(spacer(14f))
-        footer = label("버전 1.1.3 · ELM327 v1.5/v2.1 호환 · 연결하면 백그라운드 연결 유지 알림이 뜨고, 실차 연결 전에는 데모 모드로 모든 화면을 확인할 수 있습니다", 11f, Palette.DIM)
-        footer.gravity = Gravity.CENTER
-        body.addView(footer)
-        refresh()
+        Themes.apply(prefs.theme)
+        tab = savedInstanceState?.getInt(KEY_TAB) ?: TAB_CLUSTER
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        buildUi()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(KEY_TAB, tab)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
         super.onResume()
+        Vehicle.addListener(this)
+        applyStatus(Vehicle.status)
+        pages.getOrNull(tab)?.onShown()
         flushPendingUploads()
     }
 
     /** 어댑터를 뽑을 때 못 올린 주행·총 주행거리가 남아 있으면 앱을 열 때 자동으로 다시 올린다. */
     private fun flushPendingUploads() {
-        if (CarSync.isLinked(this).not()) return
-        val hasPending = CarSync.queue(this).size() > 0 || (prefs.odometer() ?: -1) > prefs.odometerSynced
+        if (!CarSync.isLinked(this)) return
+        val hasPending = runCatching {
+            CarSync.queue(this).size() > 0 || (prefs.odometer() ?: -1) > prefs.odometerSynced
+        }.getOrDefault(false)
         if (!hasPending) return
-        runBackground({
+        Thread {
             runCatching {
                 if (CarSync.queue(this).size() > 0) CarSync.uploadPending(this)
                 CarSync.syncOdometerIfBehind(this)
             }
-        })
+        }.apply { isDaemon = true }.start()
     }
 
-    private fun buildConnectionCard(): LinearLayout {
-        val card = card(20f)
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        dot = View(this).apply {
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(Palette.DIM)
-            }
-            layoutParams = LinearLayout.LayoutParams(dp(9f), dp(9f)).apply { marginEnd = dp(8f) }
-        }
-        statusLabel = label("연결되지 않음", 15f, Palette.TEXT, bold = true)
-        top.addView(dot)
-        top.addView(statusLabel, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        voltageLabel = label("-- V", 15f, Palette.ACCENT, bold = true)
-        top.addView(voltageLabel)
-        card.addView(top)
-        card.addView(spacer(10f))
-
-        adapterValue = infoLine(card, "어댑터", "OBD2")
-        protocolValue = infoLine(card, "프로토콜", "—")
-        vehicleValue = infoLine(card, "차량", prefs.vehicleName)
-        card.addView(spacer(10f))
-
-        val buttons = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        connectButton = actionButton("연결", filled = true) { startConnection() }
-        buttons.addView(connectButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        buttons.addView(spacerView(dp(8f)))
-        val disconnect = actionButton("해제", filled = false) { Vehicle.disconnect() }
-        buttons.addView(disconnect, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        buttons.addView(spacerView(dp(8f)))
-        demoButton = actionButton("데모 모드", filled = false, accent = Palette.ORANGE) { toggleDemo() }
-        buttons.addView(demoButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        card.addView(buttons)
-        return card
+    override fun onPause() {
+        super.onPause()
+        pages.getOrNull(tab)?.onHidden()
+        Vehicle.removeListener(this)
     }
 
-    private fun infoLine(parent: LinearLayout, name: String, value: String): android.widget.TextView {
+    // ------------------------------------------------------------------ 화면 구성
+
+    private fun buildUi() {
+        window.statusBarColor = Palette.BG
+        window.navigationBarColor = Palette.BG
+        applyStatusBarIcons()
+        root = VStack(this).apply {
+            setBackgroundColor(Palette.BG)
+            fitsSystemWindows = true
+        }
+        root.addView(buildHeader())
+        content = FrameLayout(this)
+        root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(buildNav())
+        setContentView(root)
+        pages = listOf(ClusterPage(this), LivePage(this), CarBookPage(this), DiagPage(this))
+        tab = if (tab in pages.indices) tab else TAB_CLUSTER
+        showTab(tab, rebuild = true)
+    }
+
+    private fun buildHeader(): View {
+        val wrapper = VStack(this)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(3f), 0, dp(3f))
+            setPadding(dp(16f), dp(10f), dp(16f), dp(10f))
         }
-        row.addView(label(name, 12f, Palette.DIM))
-        val valueView = label(value, 13f, Palette.TEXT, bold = true)
-        valueView.gravity = Gravity.END
-        row.addView(valueView, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        parent.addView(row)
-        return valueView
+        dot = View(this).apply {
+            background = dotDrawable(Palette.MUTED)
+        }
+        row.addView(dot, LinearLayout.LayoutParams(dp(8f), dp(8f)).apply { marginEnd = dp(10f) })
+        val texts = VStack(this)
+        titleView = label(prefs.vehicleName, 15f, Palette.TEXT, bold = true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        subView = label("연결되지 않음", 12f, Palette.DIM).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        texts.addView(titleView)
+        texts.addView(subView)
+        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) })
+        // 연결 전에는 데모로 바로 들어갈 수 있게 작은 필을 둔다(연결 중에는 숨긴다).
+        demoChip = label("데모", 12f, Palette.AMBER, bold = true).apply {
+            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(999f).toFloat()
+                setColor(Palette.AMBER_DIM)
+                setStroke(dp(1f), (Palette.AMBER and 0x00FFFFFF) or 0x55000000)
+            }
+            isClickable = true
+            setOnClickListener { toggleDemo() }
+        }
+        row.addView(demoChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = dp(6f)
+        })
+        row.addView(iconButton(if (Palette.dark) Icon.SUN else Icon.MOON) { toggleTheme() },
+            LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(6f) })
+        connectPill = pillButton("연결", PillKind.FILLED) { onConnectPill() }
+        row.addView(connectPill)
+        wrapper.addView(row)
+        wrapper.addView(hairline())
+        return wrapper
     }
 
-    private fun spacerView(width: Int): View = View(this).apply {
-        layoutParams = LinearLayout.LayoutParams(width, 1)
-    }
-
-    private fun buildGrid(): LinearLayout {
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val tiles = listOf(
-            Tile("📊", "대시보드", "RPM · 속도 게이지") { open(DashboardActivity::class.java) },
-            Tile("📈", "실시간 데이터", "센서 목록 · CSV 녹화") { open(LiveDataActivity::class.java) },
-            Tile("🧭", "모든 센서", "지원 PID 전체 보기") { open(AllSensorsActivity::class.java) },
-            Tile("⚠️", "고장 코드", "DTC 읽기 · 삭제") { open(DtcActivity::class.java) },
-            Tile("🧊", "프리즈 프레임", "고장 시점 스냅샷") { open(FreezeFrameActivity::class.java) },
-            Tile("🌿", "배출가스 자가진단", "MIL · 모니터 상태") { open(EmissionsActivity::class.java) },
-            Tile("⏱️", "가속 테스트", "0-60 · 0-100 · 400m") { open(AccelerationActivity::class.java) },
-            Tile("🧮", "주행 통계", "트립 요약") { open(StatisticsActivity::class.java) },
-            Tile("📒", "차계부 · 유지비", "실연비 · 소모품") { open(CarBookActivity::class.java) },
-            Tile("🪞", "HUD 모드", "앞유리 반사 표시") { open(HudActivity::class.java) },
-            Tile("⚙️", "연결 설정 & 터미널", "어댑터 · RAW AT") { open(SettingsActivity::class.java) }
+    private fun buildNav(): View {
+        val wrapper = VStack(this)
+        wrapper.addView(hairline())
+        navRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6f), 0, dp(6f))
+        }
+        val entries = listOf(
+            Icon.GAUGE to "계기판",
+            Icon.PULSE to "주행·센서",
+            Icon.CAR to "차계부",
+            Icon.SLIDERS to "진단·설정"
         )
-        var index = 0
-        while (index < tiles.size) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(5f), 0, dp(5f))
+        val icons = ArrayList<IconView>()
+        val labels = ArrayList<TextView>()
+        val items = ArrayList<LinearLayout>()
+        entries.forEachIndexed { index, entry ->
+            val item = VStack(this).apply {
+                gravity = Gravity.CENTER
+                isClickable = true
+                setOnClickListener { selectTab(index) }
             }
-            for (column in 0..1) {
-                val entry = tiles.getOrNull(index + column)
-                if (entry != null) {
-                    val view = tile(entry.icon, entry.title, entry.subtitle, entry.onClick)
-                    val lp = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
-                    if (column == 0) lp.marginEnd = dp(5f) else lp.marginStart = dp(5f)
-                    row.addView(view, lp)
-                } else {
-                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-                }
-            }
-            grid.addView(row)
-            index += 2
+            val icon = IconView(this, entry.first).apply { tint = Palette.MUTED }
+            val text = label(entry.second, 11f, Palette.MUTED)
+            item.addView(icon, LinearLayout.LayoutParams(dp(20f), dp(20f)))
+            item.addView(text, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(4f)
+            })
+            icons.add(icon)
+            labels.add(text)
+            items.add(item)
+            navRow.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
-        return grid
+        navIcons = icons
+        navLabels = labels
+        navItems = items
+        wrapper.addView(navRow)
+        return wrapper
     }
 
-    private data class Tile(val icon: String, val title: String, val subtitle: String, val onClick: () -> Unit)
+    fun selectTab(index: Int) {
+        if (index == tab) return
+        showTab(index)
+    }
 
-    override fun refresh() {
+    /** 다른 페이지에서 특정 탭(및 세그먼트)으로 보낼 때. */
+    fun openTab(index: Int, sub: Int = 0) {
+        if (index != tab) showTab(index)
+        val page = pages.getOrNull(index) ?: return
+        page.attach(content)
+        when (page) {
+            is LivePage -> page.select(sub)
+            is DiagPage -> page.select(sub)
+        }
+    }
+
+    private fun showTab(index: Int, rebuild: Boolean = false) {
+        if (index !in pages.indices) return
+        if (!rebuild) pages.getOrNull(tab)?.onHidden()
+        tab = index
+        val page = pages[index]
+        page.attach(content)
+        for (item in pages) {
+            val view = item.root
+            if (view != null) view.visibility = if (item === page) View.VISIBLE else View.GONE
+        }
+        page.onShown()
+        styleNav()
+    }
+
+    private fun styleNav() {
+        navIcons.forEachIndexed { index, icon ->
+            val active = index == tab
+            icon.tint = if (active) Palette.TEXT else Palette.MUTED
+            navLabels[index].setTextColor(if (active) Palette.TEXT else Palette.MUTED)
+            navLabels[index].typeface = android.graphics.Typeface.create(
+                "sans-serif-medium", android.graphics.Typeface.NORMAL
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------ 테마
+
+    private fun toggleTheme() {
+        pages.getOrNull(tab)?.onHidden()
+        val next = Themes.next(prefs.theme)
+        prefs.theme = next
+        Themes.apply(next)
+        // 화면을 같은 자리에서 다시 만든다(탭 위치 유지, 카드가 아니라 새 색으로 다시 그린다).
+        buildUi()
         applyStatus(Vehicle.status)
     }
 
-    override fun onVehicleStatus(status: Vehicle.Status) {
-        applyStatus(status)
+    private fun applyStatusBarIcons() {
+        @Suppress("DEPRECATION")
+        val flags = window.decorView.systemUiVisibility
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = if (Palette.dark) {
+            flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+        } else {
+            flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        }
+    }
+
+    // ------------------------------------------------------------------ 헤더 갱신
+
+    fun refreshHeader() {
+        applyStatus(Vehicle.status)
     }
 
     private fun applyStatus(status: Vehicle.Status) {
-        if (!::statusLabel.isInitialized) return
-        val ready = status.phase == Vehicle.Phase.READY
-        val color = when (status.phase) {
-            Vehicle.Phase.READY -> if (status.demo) Palette.ORANGE else Palette.GREEN
-            Vehicle.Phase.CONNECTING -> Palette.YELLOW
-            Vehicle.Phase.ERROR -> Palette.RED
-            Vehicle.Phase.IDLE -> Palette.DIM
+        if (!::titleView.isInitialized) return
+        titleView.text = prefs.vehicleName
+        val color = when {
+            status.phase == Vehicle.Phase.READY && status.demo -> Palette.AMBER
+            status.phase == Vehicle.Phase.READY -> Palette.GREEN
+            status.phase == Vehicle.Phase.CONNECTING -> Palette.AMBER
+            status.phase == Vehicle.Phase.ERROR -> Palette.RED
+            else -> Palette.MUTED
         }
-        (dot.background as? android.graphics.drawable.GradientDrawable)?.setColor(color)
-        statusLabel.text = status.message
-        statusLabel.setTextColor(if (status.phase == Vehicle.Phase.ERROR) Palette.RED else Palette.TEXT)
-        voltageLabel.text = status.voltage?.let { "%.1f V".format(it) } ?: "-- V"
-        adapterValue.text = status.adapter.ifBlank { prefs.adapterName }
-        protocolValue.text = status.protocol.ifBlank { "—" }
-        vehicleValue.text = prefs.vehicleName + if (status.supportedCount > 0) " · PID ${status.supportedCount}" else ""
-        connectButton.text = if (ready) "재연결" else if (status.phase == Vehicle.Phase.CONNECTING) "연결 중…" else "연결"
-        demoButton.text = if (status.demo) "데모 종료" else "데모 모드"
+        dot.background = dotDrawable(color)
+
+        val head = when (status.phase) {
+            Vehicle.Phase.READY -> if (status.demo) "데모 주행 중" else "연결됨"
+            Vehicle.Phase.CONNECTING -> "연결 중…"
+            Vehicle.Phase.ERROR -> "연결 오류"
+            Vehicle.Phase.IDLE -> "연결되지 않음"
+        }
+        val parts = ArrayList<String>()
+        parts.add(head)
+        status.voltage?.let { parts.add("%.1fV".format(it)) }
+        if (status.protocol.isNotBlank()) parts.add(status.protocol)
+        if (status.phase == Vehicle.Phase.READY && status.supportedCount > 0) parts.add("PID ${status.supportedCount}")
+        subView.text = parts.joinToString(" · ")
+        subView.setTextColor(if (status.phase == Vehicle.Phase.ERROR) Palette.RED else Palette.DIM)
+
+        val ready = status.phase == Vehicle.Phase.READY
+        val connecting = status.phase == Vehicle.Phase.CONNECTING
+        when {
+            ready && status.demo -> stylePill("데모 끄기", Palette.AMBER_DIM, Palette.AMBER)
+            ready -> stylePill("연결됨 · 해제", Palette.GREEN_DIM, Palette.GREEN)
+            connecting -> stylePill("연결 중…", Palette.SUBTLE, Palette.DIM)
+            else -> stylePill("연결", 0, Palette.BG, filled = true)
+        }
+        demoChip.visibility = if (ready || connecting) View.GONE else View.VISIBLE
+    }
+
+    /** 헤더의 데모 필. 이미 데모면 끈다. */
+    private fun toggleDemo() {
+        if (Vehicle.status.phase == Vehicle.Phase.READY && Vehicle.status.demo) {
+            Vehicle.disconnect()
+            return
+        }
+        ensureNotifications {
+            Vehicle.config(prefs.displacementCc)
+            Vehicle.connect(this, TransportSpec(TransportKind.DEMO))
+        }
+    }
+
+    private fun stylePill(text: String, background: Int, textColor: Int, filled: Boolean = false) {
+        connectPill.text = text
+        connectPill.setTextColor(textColor)
+        connectPill.background = GradientDrawable().apply {
+            cornerRadius = dp(999f).toFloat()
+            if (filled) {
+                setColor(Palette.TEXT)
+            } else {
+                setColor(background)
+            }
+            if (!filled) setStroke(dp(1f), (textColor and 0x00FFFFFF) or 0x40000000)
+        }
+        if (filled) connectPill.setTextColor(Palette.BG)
+    }
+
+    private fun dotDrawable(color: Int): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(color)
+    }
+
+    // ------------------------------------------------------------------ 연결
+
+    private fun onConnectPill() {
+        when {
+            Vehicle.status.phase == Vehicle.Phase.READY -> Vehicle.disconnect()
+            Vehicle.status.phase == Vehicle.Phase.CONNECTING -> toast("연결 중입니다")
+            else -> startConnection()
+        }
     }
 
     private fun startConnection() {
-        val missing = Permissions.missing(this)
-        if (missing.isNotEmpty()) {
-            requestPermissions(missing.toTypedArray(), REQUEST_BLUETOOTH)
+        val bluetooth = Permissions.missing(this)
+        val location = Permissions.missingLocation(this)
+        val request = (bluetooth + location).distinct()
+        if (request.isNotEmpty()) {
+            awaitingConnect = true
+            requestPermissions(request.toTypedArray(), REQUEST_CONNECT)
             return
         }
         ensureNotifications { connectNow() }
+    }
+
+    /** 진단·설정에서 연결 방식을 골라 바로 연결할 때. */
+    fun connectCurrent(kind: TransportKind) {
+        prefs.transport = kind.name
+        if (kind == TransportKind.DEMO) {
+            ensureNotifications {
+                Vehicle.config(prefs.displacementCc)
+                Vehicle.connect(this, TransportSpec(TransportKind.DEMO))
+            }
+            return
+        }
+        if ((kind == TransportKind.CLASSIC || kind == TransportKind.BLE) && prefs.deviceAddress.isBlank()) {
+            toast("페어링된 ELM327 기기를 먼저 선택해 주세요")
+            openTab(TAB_DIAG, 1)
+            return
+        }
+        startConnection()
     }
 
     /**
@@ -215,50 +388,68 @@ class MainActivity : CarActivity() {
 
     private fun connectNow() {
         val spec = prefs.spec()
-        if (spec.kind == TransportKind.CLASSIC || spec.kind == TransportKind.BLE) {
-            if (spec.address.isBlank()) {
-                toast("연결 설정에서 ELM327 기기를 먼저 선택해 주세요")
-                open(SettingsActivity::class.java)
-                return
-            }
+        if ((spec.kind == TransportKind.CLASSIC || spec.kind == TransportKind.BLE) && spec.address.isBlank()) {
+            toast("연결 설정에서 ELM327 기기를 먼저 선택해 주세요")
+            openTab(TAB_DIAG, 1)
+            return
         }
         Vehicle.config(prefs.displacementCc)
         Vehicle.connect(this, spec)
     }
 
-    private fun toggleDemo() {
-        if (Vehicle.status.demo && Vehicle.status.phase == Vehicle.Phase.READY) {
-            Vehicle.disconnect()
-        } else {
-            ensureNotifications {
-                Vehicle.config(prefs.displacementCc)
-                Vehicle.connect(this, TransportSpec(TransportKind.DEMO))
-            }
-        }
-    }
+    private var pendingAction: (() -> Unit)? = null
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_BLUETOOTH) {
-            if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-                startConnection()
-            } else {
-                toast("블루투스 권한을 허용해야 어댑터에 연결할 수 있습니다")
+        when (requestCode) {
+            REQUEST_CONNECT -> {
+                val bluetoothMissing = Permissions.missing(this)
+                val locationMissing = Permissions.missingLocation(this)
+                if (locationMissing.isNotEmpty() && bluetoothMissing.isEmpty()) {
+                    toast("위치 권한을 허용하지 않아 출발·도착 지명은 기록되지 않습니다")
+                }
+                if (bluetoothMissing.isNotEmpty()) {
+                    toast("블루투스 권한을 허용해야 어댑터에 연결할 수 있습니다")
+                    awaitingConnect = false
+                    return
+                }
+                if (awaitingConnect) {
+                    awaitingConnect = false
+                    ensureNotifications { connectNow() }
+                }
             }
-        }
-        if (requestCode == REQUEST_NOTIFICATIONS) {
-            // 허용·거부 어느 쪽이든 연결은 그대로 진행한다.
-            if (grantResults.isEmpty() || grantResults.any { it != PackageManager.PERMISSION_GRANTED }) {
-                toast("알림을 허용하지 않아 상단 표시는 나오지 않습니다. 연결 유지는 계속 동작합니다")
+            REQUEST_NOTIFICATIONS -> {
+                if (grantResults.isEmpty() || grantResults.any { it != PackageManager.PERMISSION_GRANTED }) {
+                    toast("알림을 허용하지 않아 상단 표시는 나오지 않습니다. 연결 유지는 계속 동작합니다")
+                }
+                val action = pendingAction
+                pendingAction = null
+                action?.invoke()
             }
-            val action = pendingAction
-            pendingAction = null
-            action?.invoke()
         }
     }
 
+    // ------------------------------------------------------------------ 차량 이벤트
+
+    override fun onStatus(status: Vehicle.Status) {
+        applyStatus(status)
+    }
+
+    override fun onSample(sample: Vehicle.Sample) {
+        pages.getOrNull(tab)?.onSample(sample)
+    }
+
+    private fun dp(value: Float): Int = (value * resources.displayMetrics.density).toInt()
+
     companion object {
-        private const val REQUEST_BLUETOOTH = 1001
-        private const val REQUEST_NOTIFICATIONS = 1002
+        const val TAB_CLUSTER = 0
+        const val TAB_LIVE = 1
+        const val TAB_CARBOOK = 2
+        const val TAB_DIAG = 3
+
+        const val REQUEST_CONNECT = 1001
+        const val REQUEST_NOTIFICATIONS = 1002
+
+        private const val KEY_TAB = "tab"
     }
 }
