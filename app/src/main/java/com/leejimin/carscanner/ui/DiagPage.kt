@@ -31,6 +31,7 @@ import com.leejimin.carscanner.core.TransportKind
 import com.leejimin.carscanner.core.TransportSpec
 import com.leejimin.carscanner.core.Vehicle
 import com.leejimin.carscanner.core.VehicleKeepAliveService
+import com.leejimin.carscanner.core.VinDecoder
 
 /**
  * 4번 탭 — 진단·설정.
@@ -114,7 +115,7 @@ class DiagPage(host: MainActivity) : TabPage(host) {
         val hero = HeroBlock(host).apply {
             kicker.text = "ECU 고장 코드 (Mode 03)"
             figure.text = "확인 전"
-            meta.text = "연결하면 고장 코드와 배출가스 모니터를 읽습니다"
+            meta.text = "연결하면 VIN으로 차종을 판별해 고장 코드와 배출가스 모니터를 읽습니다"
         }
         dtcFigure = hero.figure
         dtcMeta = hero.meta
@@ -182,11 +183,13 @@ class DiagPage(host: MainActivity) : TabPage(host) {
 
     private fun renderDtc(codes: List<String>, monitor: MonitorStatus.Report?) {
         if (!::dtcList.isInitialized) return
+        val manufacturer = Vehicle.status.manufacturer
         dtcFigure.text = if (codes.isEmpty()) "이상 없음 (0건)" else "${codes.size}건"
         dtcFigure.setTextColor(if (codes.isEmpty()) Palette.GREEN else Palette.RED)
         val meta = ArrayList<String>()
         meta.add(if (monitor?.milOn == true) "MIL 경고등 점등" else "MIL 경고등 소등")
         monitor?.let { meta.add("모니터 ${it.passCount}/${it.supportedCount} 완료") }
+        if (manufacturer != VinDecoder.Manufacturer.UNKNOWN) meta.add("${manufacturer.label} 코드 사전")
         if (codes.isNotEmpty()) meta.add(codes.first())
         dtcMeta.text = meta.joinToString(" · ")
 
@@ -199,9 +202,9 @@ class DiagPage(host: MainActivity) : TabPage(host) {
                 group.row(
                     listRow(
                         code,
-                        sub = DtcDatabase.describe(code),
+                        sub = DtcDatabase.describe(code, manufacturer),
                         valueColor = Palette.RED,
-                        badgeText = if (DtcDatabase.known(code)) null else "사전 없음",
+                        badgeText = if (DtcDatabase.known(code, manufacturer)) null else "사전 없음",
                         badgeColor = Palette.AMBER
                     )
                 )
@@ -404,6 +407,22 @@ class DiagPage(host: MainActivity) : TabPage(host) {
                 renderSettings()
             }
         }.view)
+        val detected = Vehicle.status
+        val detectedName = detected.detectedVehicle.ifBlank { "연결 후 VIN으로 자동 판별" }
+        val vinText = detected.vin.ifBlank { "VIN 아직 없음" }
+        connectGroup.row(stateRow(
+            "감지된 차종 (VIN)",
+            sub = "$vinText · ${detected.manufacturer.label}",
+            icon = Icon.CAR,
+            value = detectedName
+        ).view)
+        val activeCc = if (detected.activeDisplacementCc > 0) detected.activeDisplacementCc else prefs.displacementCc
+        val ccSource = if (detected.activeDisplacementCc > 0 && detected.activeDisplacementCc != prefs.displacementCc) {
+            "VIN 판별값을 이번 연결에만 적용 · 설정 ${prefs.displacementCc} cc"
+        } else {
+            "설정값 사용 · VIN 판별 시 이번 연결에만 우선 적용"
+        }
+        connectGroup.row(stateRow("적용 배기량", sub = ccSource, value = "${activeCc} cc").view)
         settingsPane.addView(connectGroup)
 
         if (kind == TransportKind.CLASSIC || kind == TransportKind.BLE) {
@@ -617,6 +636,7 @@ class DiagPage(host: MainActivity) : TabPage(host) {
                     .setTitle("차량 선택")
                     .setItems(labels.toTypedArray()) { _, index ->
                         CarSync.selectVehicle(host, vehicles[index])
+                        host.refreshHeader()
                         toast("${vehicles[index].name}(으)로 선택했습니다")
                         renderSettings()
                     }
@@ -641,6 +661,7 @@ class DiagPage(host: MainActivity) : TabPage(host) {
                 handler.post {
                     result.onSuccess { vehicle: CarVehicle ->
                         CarSync.selectVehicle(host, vehicle)
+                        host.refreshHeader()
                         toast("${vehicle.name} 등록 완료")
                         renderSettings()
                     }.onFailure { error -> toast(error.message ?: "등록하지 못했습니다") }
@@ -665,7 +686,14 @@ class DiagPage(host: MainActivity) : TabPage(host) {
     private fun updateDiagnostics() {
         if (!::diagnostics.isInitialized) return
         val session: Elm327Session? = Vehicle.session
-        diagnostics.text = if (session != null) session.diagnostics() else "연결된 어댑터가 없습니다.\n선택: ${prefs.spec().describe()}"
+        val st = Vehicle.status
+        val vehicleLines = buildString {
+            appendLine("감지 차종: ${st.detectedVehicle.ifBlank { "-" }}")
+            appendLine("VIN: ${st.vin.ifBlank { "-" }} · 제조사: ${st.manufacturer.label}")
+            appendLine("적용 배기량: ${if (st.activeDisplacementCc > 0) st.activeDisplacementCc else prefs.displacementCc} cc (설정 ${prefs.displacementCc} cc)")
+        }
+        diagnostics.text = if (session != null) vehicleLines + session.diagnostics() else
+            vehicleLines + "연결된 어댑터가 없습니다.\n선택: ${prefs.spec().describe()}"
     }
 
     // ================================================================== RAW 터미널

@@ -7,8 +7,10 @@ import com.leejimin.carscanner.core.Elm327Session
 import com.leejimin.carscanner.core.ElmConfig
 import com.leejimin.carscanner.core.ObdTransport
 import com.leejimin.carscanner.core.TransportKind
+import com.leejimin.carscanner.core.VinDecoder
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -440,6 +442,61 @@ class ClusterOdometerTest {
         assertTrue(ClusterOdometer.lastResult.contains("7C6"))
         assertTrue(ClusterOdometer.lastRawReply.contains("7C6 22B002"))
         assertTrue(ClusterOdometer.lastRawReply.contains("62B0021122334455667788"))
+    }
+
+    // ------------------------------------------------------------------ manufacturer gate
+
+    @Test
+    fun skipsHyundaiProbesForOtherManufacturers() {
+        for (manufacturer in listOf(
+            VinDecoder.Manufacturer.KGM_SSANGYONG,
+            VinDecoder.Manufacturer.CHEVROLET_GM,
+            VinDecoder.Manufacturer.RENAULT_KOREA,
+            VinDecoder.Manufacturer.TOYOTA,
+            VinDecoder.Manufacturer.BMW
+        )) {
+            val adapter = FakeAdapter { "NODATA" }
+            val elm = session(adapter)
+            assertNull(manufacturer.name, ClusterOdometer.read(elm, manufacturer))
+            assertTrue("${manufacturer.name}: ${adapter.commands}", adapter.commands.isEmpty())
+            assertTrue(ClusterOdometer.lastResult.contains("타 제조사(${manufacturer.label})"))
+            assertTrue(ClusterOdometer.lastResult.contains("표준 OBD 01 A6만 조회"))
+            assertTrue(elm.log.asText().contains("타 제조사(${manufacturer.label}) — 표준 OBD 01 A6만 조회"))
+        }
+    }
+
+    @Test
+    fun probesOnlyForHyundaiKiaGenesisAndUnknown() {
+        assertTrue(ClusterOdometer.usesHyundaiProbes(VinDecoder.Manufacturer.HYUNDAI))
+        assertTrue(ClusterOdometer.usesHyundaiProbes(VinDecoder.Manufacturer.KIA))
+        assertTrue(ClusterOdometer.usesHyundaiProbes(VinDecoder.Manufacturer.GENESIS))
+        // VIN을 못 읽은 경우(UNKNOWN)는 지민님 모닝 호환을 위해 프로브를 허용한다.
+        assertTrue(ClusterOdometer.usesHyundaiProbes(VinDecoder.Manufacturer.UNKNOWN))
+        assertFalse(ClusterOdometer.usesHyundaiProbes(VinDecoder.Manufacturer.KGM_SSANGYONG))
+        assertFalse(ClusterOdometer.usesHyundaiProbes(VinDecoder.Manufacturer.CHEVROLET_GM))
+        assertFalse(ClusterOdometer.usesHyundaiProbes(VinDecoder.Manufacturer.RENAULT_KOREA))
+    }
+
+    @Test
+    fun hyundaiAndKiaStillUseClusterProbe() {
+        for (manufacturer in listOf(
+            VinDecoder.Manufacturer.HYUNDAI,
+            VinDecoder.Manufacturer.KIA,
+            VinDecoder.Manufacturer.GENESIS,
+            VinDecoder.Manufacturer.UNKNOWN
+        )) {
+            val adapter = FakeAdapter { command ->
+                when {
+                    command.startsWith("ATSH") -> "OK"
+                    command == ClusterOdometer.REQUEST -> konaFrames
+                    else -> "NODATA"
+                }
+            }
+            val reading = ClusterOdometer.read(session(adapter), manufacturer)
+            assertEquals(manufacturer.name, 92_810, reading!!.km)
+            assertTrue(adapter.commands.contains("ATSH 7C6"))
+            assertTrue(adapter.commands.last() == "ATSH 7DF")
+        }
     }
 
     /** DemoTransport를 감싸 보낸 명령을 기록한다. */

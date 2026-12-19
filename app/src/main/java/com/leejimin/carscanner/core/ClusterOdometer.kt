@@ -1,8 +1,11 @@
 package com.leejimin.carscanner.core
 
+import com.leejimin.carscanner.core.VinDecoder.Manufacturer
+
 /**
  * 현대/기아 계기판 클러스터(11비트 CAN 헤더 `7C6`)에 `22 B0 02`를 보내 총 주행거리(ODO)를 읽는다.
  * 계기판에서 못 읽으면 엔진 ECU(`7E0`)에 `22 ED 03`·`2103`을 묻는 폴백을 한 번 더 시도한다.
+ * 이 프로브는 **현대/기아/제네시스 전용**이라 [read]에 넘긴 제조사가 다르면 보내지 않는다.
  *
  * 표준 Mode 01 `A6`(주행 거리계)는 2019년 이후 차량 위주라 2016년식 모닝(TA)에서는 `NO DATA`가
  * 나오기 쉽다. 그런 차는 계기판 모듈에만 총 주행거리가 있어서, 헤더를 `7C6`으로 바꿔
@@ -77,34 +80,52 @@ object ClusterOdometer {
      * `ATSH 7C6`(+Flow Control) → `22 B0 02` → 실패 시 `7E0` 폴백 → `ATFCSM 0`·`ATSH 7DF` 복구까지
      * 한 묶음으로 보내고, 성공하면 총 주행거리를 돌려준다. 응답이 없거나 `NO DATA`/`?`/오류/타임아웃이면
      * null. 어떤 경우에도 예외를 밖으로 던지지 않고, 헤더·FC는 복구한 뒤 돌아온다.
+     *
+     * `7C6`·`7E0` 프로브는 현대/기아/제네시스 전용이다. VIN을 못 읽어 제조사를 모르는 경우([Manufacturer.UNKNOWN])만
+     * 지민님 모닝 호환을 위해 프로브를 허용하고, 타 제조사가 판별되면 표준 OBD `01 A6`만 쓰게 프로브를 보내지 않는다.
      */
-    fun read(session: Elm327Session): Reading? = session.exclusive {
-        val log = session.log
-        val attempts = ArrayList<String>()
-        val rawParts = ArrayList<String>()
-        var reading: Reading? = null
-        try {
-            reading = readCluster(session, attempts, rawParts)
-            if (reading == null) reading = readEngineEcu(session, attempts, rawParts)
-        } catch (e: Exception) {
-            log.add(RingLog.Kind.ERROR, "총주행거리 조회 실패: ${e.message ?: e.javaClass.simpleName}")
-            attempts.add("오류 ${e.message ?: e.javaClass.simpleName}")
-        } finally {
-            restoreFlowControlAndHeader(session)
+    fun read(session: Elm327Session, manufacturer: Manufacturer = Manufacturer.UNKNOWN): Reading? {
+        if (!usesHyundaiProbes(manufacturer)) {
+            val message = "타 제조사(${manufacturer.label}) — 표준 OBD 01 A6만 조회"
+            lastRawReply = "(현대/기아 전용 7C6·7E0 프로브 생략)"
+            lastResult = message
+            session.log.add(RingLog.Kind.INFO, message)
+            return null
         }
-        lastRawReply = if (rawParts.isEmpty()) "(원본 응답 없음)" else rawParts.joinToString(" | ")
-        lastResult = formatResult(reading, attempts)
-        if (reading != null) {
-            val width = if (reading.source == SOURCE_CLUSTER) 3 else 4
-            log.add(
-                RingLog.Kind.INFO,
-                "총주행거리 ${reading.formatted} km · ${reading.source} " +
-                    "(payload[${reading.offset}..${reading.offset + width - 1}] ${Hex.fromBytes(reading.payload)})"
-            )
-        } else {
-            log.add(RingLog.Kind.INFO, "총주행거리 응답 없음 — $lastResult")
+        return session.exclusive {
+            val log = session.log
+            val attempts = ArrayList<String>()
+            val rawParts = ArrayList<String>()
+            var reading: Reading? = null
+            try {
+                reading = readCluster(session, attempts, rawParts)
+                if (reading == null) reading = readEngineEcu(session, attempts, rawParts)
+            } catch (e: Exception) {
+                log.add(RingLog.Kind.ERROR, "총주행거리 조회 실패: ${e.message ?: e.javaClass.simpleName}")
+                attempts.add("오류 ${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                restoreFlowControlAndHeader(session)
+            }
+            lastRawReply = if (rawParts.isEmpty()) "(원본 응답 없음)" else rawParts.joinToString(" | ")
+            lastResult = formatResult(reading, attempts)
+            if (reading != null) {
+                val width = if (reading.source == SOURCE_CLUSTER) 3 else 4
+                log.add(
+                    RingLog.Kind.INFO,
+                    "총주행거리 ${reading.formatted} km · ${reading.source} " +
+                        "(payload[${reading.offset}..${reading.offset + width - 1}] ${Hex.fromBytes(reading.payload)})"
+                )
+            } else {
+                log.add(RingLog.Kind.INFO, "총주행거리 응답 없음 — $lastResult")
+            }
+            reading
         }
-        reading
+    }
+
+    /** 현대/기아/제네시스만 7C6·7E0 프로브를 쓴다. VIN을 못 읽은 UNKNOWN은 지민님 모닝 호환으로 허용. */
+    fun usesHyundaiProbes(manufacturer: Manufacturer): Boolean = when (manufacturer) {
+        Manufacturer.HYUNDAI, Manufacturer.KIA, Manufacturer.GENESIS, Manufacturer.UNKNOWN -> true
+        else -> false
     }
 
     // ------------------------------------------------------------------ session sequence

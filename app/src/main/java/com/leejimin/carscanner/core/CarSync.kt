@@ -87,6 +87,8 @@ object CarSync {
         val id = Values.long(response, "id") ?: throw IllegalStateException("차량을 등록하지 못했습니다.")
         prefs.carVehicleId = id
         prefs.carVehicleName = name.trim()
+        // 헤더 왼쪽 위 차량 이름도 가계부에서 고른 차량 이름으로 맞춘다.
+        prefs.vehicleName = name.trim()
         return CarVehicle(id, name.trim(), plate.trim())
     }
 
@@ -115,6 +117,8 @@ object CarSync {
         val prefs = Prefs(context)
         prefs.carVehicleId = vehicle.id
         prefs.carVehicleName = vehicle.name
+        // 가계부 차량을 고르면 홈 헤더의 차량 이름도 같이 바꾼다(화면 갱신은 호출부에서 refreshHeader).
+        prefs.vehicleName = vehicle.name
     }
 
     fun saveOdometer(context: Context, km: Int): Int {

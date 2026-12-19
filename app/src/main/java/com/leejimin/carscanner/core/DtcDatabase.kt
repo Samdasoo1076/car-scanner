@@ -1,12 +1,31 @@
 package com.leejimin.carscanner.core
 
 /**
- * Korean DTC dictionary for the codes a Korean-market car (Kia Morning TA here) most often shows,
- * plus the generic SAE families. Unknown codes still get a family-level explanation.
+ * Korean DTC dictionary.
+ *
+ * - 표준 OBD-II 코드(P0xxx·P2xxx·C0xxx·B0xxx·U0xxx)는 제조사와 무관한 공통 사전([common])을 쓴다.
+ * - 제조사 고유 코드(P1xxx·P3xxx·C1xxx·B1xxx·U1xxx)는 [describe]에 [VinDecoder.Manufacturer]를
+ *   넘겨 제조사별 사전([manufacturerCodes])에서 해석한다. 매핑이 없으면 그 제조사의 이름으로
+ *   "○○ 고유 고장 코드 — 정비소/제조사 매뉴얼 확인 필요"를 돌려주고, 절대 다른 제조사(현대/기아)
+ *   설명을 대신 보여 주지 않는다.
+ *
+ * 제조사별 코드 근거(2026-12 검색 확인):
+ * - HYUNDAI: OBD Advisor Hyundai manufacturer-specific 목록(P1100 MAP, P1110 ETS, P1118 ETS 모터 …)
+ * - KIA: Kia Factory Code Definitions / OBD Advisor Kia 목록(P1000, P1100 MAP(EGR), P1102 HO2S 히터 …)
+ * - GENESIS: 현대 계열 코드(P1100·P1110·P1118 …)를 같은 현대차 코드로 본다.
+ * - KGM_SSANGYONG: 쌍용 Rexton/Kyron 정비 매뉴얼 PDF(P1105~P1109 부스트/기압, P1115 냉각수,
+ *   P1120~P1124 가속 페달 센서, P1149 연료필터 수분, P1170~P1175 인젝터 MDP, P1190~P1193 레일압,
+ *   P1201~P1205 인젝터 쇼트, P1235 VGT, P1253/P1254 IMV 레일압, P1500 차속, P1678 예열플러그,
+ *   ABS/ESP C1051·C1061·C1101·C1102·C1201·C1202·C1301·C1302·C1401·C1501)
+ * - CHEVROLET_GM: GM/Chevrolet DTC 목록(P1105 2차 진공, P1106/P1107 MAP 간헐, P1108 BARO-MAP 비교,
+ *   P1111~P1115 IAT/ECT 간헐, P1120~P1122 TP, P1125 APP, P1130~P1134 HO2S, P1171 가속 시 희박, P1200 인젝터)
+ * - RENAULT_KOREA: Renault DTC 목록(P1205 DPF 인젝터 제어, P1641~P1646 히터 릴레이, P1650 히터 박스,
+ *   P1683 배터리 전류 센서, P17F0/P17F1 CVT 저더 — SM6·QM6가 쓰는 르노 플랫폼 코드)
  */
 object DtcDatabase {
 
-    private val codes: Map<String, String> = mapOf(
+    /** 표준(제조사 공통) OBD-II 코드. P0/P2/C0/B0/U0 계열만 둔다. */
+    private val common: Map<String, String> = mapOf(
         "P0010" to "캠축 위치 액추에이터 회로 (Bank 1)",
         "P0011" to "캠축 타이밍 과도 진각 (Bank 1)",
         "P0012" to "캠축 타이밍 과도 지각 (Bank 1)",
@@ -99,18 +118,6 @@ object DtcDatabase {
         "P0740" to "토크 컨버터 클러치 회로",
         "P0750" to "시프트 솔레노이드 A 회로",
         "P0755" to "시프트 솔레노이드 B 회로",
-        "P1000" to "OBD 준비 상태 미완료 (제조사 전용)",
-        "P1100" to "공기 유량(MAF) 회로 간헐 고장 (제조사 전용)",
-        "P1110" to "흡기 온도 센서 회로 (제조사 전용)",
-        "P1120" to "스로틀 위치 센서 회로 (제조사 전용)",
-        "P1130" to "O2 센서 회로 (제조사 전용)",
-        "P1150" to "O2 센서 회로 (제조사 전용)",
-        "P1180" to "연료 시스템 (제조사 전용)",
-        "P1200" to "연료 인젝터 회로 (제조사 전용)",
-        "P1300" to "점화 시스템 (제조사 전용)",
-        "P1500" to "차속 센서 (제조사 전용)",
-        "P1600" to "ECU 전원 회로 (제조사 전용)",
-        "P1670" to "ECU 출력 회로 (제조사 전용)",
         "P2000" to "NOx 트랩 효율 저하 (Bank 1)",
         "P2002" to "디젤 미립자 필터(DPF) 효율 저하",
         "P2010" to "흡기 매니폴드 러너 제어 회로",
@@ -134,38 +141,200 @@ object DtcDatabase {
         "C0045" to "휠 속도 센서 회로 (뒤 왼쪽)",
         "C0050" to "휠 속도 센서 회로 (뒤 오른쪽)",
         "C0561" to "ABS 시스템 비활성화",
-        "C1200" to "ABS ECU 오류 (제조사 전용)",
-        "C1201" to "ABS/ESC 시스템 오류",
         "B0001" to "운전석 에어백 회로",
         "B0010" to "조수석 에어백 회로",
         "B1000" to "에어백 ECU 내부 오류",
-        "B1200" to "에어백 시스템 (제조사 전용)",
         "U0001" to "고속 CAN 통신 버스 오류",
         "U0100" to "엔진 ECU와 통신 없음",
         "U0101" to "변속기 ECU와 통신 없음",
         "U0121" to "ABS ECU와 통신 없음",
         "U0140" to "차체 제어 모듈(BCM)과 통신 없음",
         "U0155" to "계기판과 통신 없음",
-        "U0164" to "공조 장치와 통신 없음",
-        "U1000" to "CAN 통신 오류 (제조사 전용)"
+        "U0164" to "공조 장치와 통신 없음"
     )
 
-    fun size(): Int = codes.size
+    // ------------------------------------------------------------------ 제조사 고유 코드
 
-    fun describe(code: String): String {
+    /** 현대·제네시스 공통(현대 계열). OBD Advisor Hyundai manufacturer-specific 기준. */
+    private val HYUNDAI_CODES: Map<String, String> = mapOf(
+        "P1100" to "맵 센서(MAP) 성능/회로 이상",
+        "P1101" to "맵 센서(MAP) 비정상",
+        "P1102" to "맵 센서(MAP) 회로 입력 낮음",
+        "P1103" to "맵 센서(MAP) 회로 입력 높음",
+        "P1106" to "맵 센서(MAP) 회로 간헐 높음",
+        "P1107" to "맵 센서(MAP) 회로 간헐 낮음",
+        "P1110" to "전자식 스로틀 시스템(ETS) 이상",
+        "P1111" to "흡기 온도 센서(IAT) 회로 간헐 높음",
+        "P1112" to "흡기 온도 센서(IAT) 회로 간헐 낮음",
+        "P1114" to "냉각수 온도 센서(ECT) 회로 간헐 낮음",
+        "P1115" to "냉각수 온도 센서(ECT) 회로 간헐 높음",
+        "P1118" to "전자식 스로틀 시스템(ETS) 모터 회로 이상",
+        "P1123" to "연료 트림 적응 보정 — 아이들 농후",
+        "P1124" to "연료 트림 적응 보정 — 아이들 희박",
+        "P1127" to "장기 연료 트림 배수 보정 — 농후",
+        "P1128" to "장기 연료 트림 배수 보정 — 희박",
+        "P1134" to "O2 센서(Bank 1, 센서 1) 전환 시간 이상",
+        "P1154" to "O2 센서(Bank 2, 센서 1) 전환 시간 이상",
+        "P1171" to "전자식 스로틀 시스템(ETS) 회로 이상(열림)",
+        "P1172" to "전자식 스로틀 시스템(ETS) 모터 전류 이상",
+        "P1173" to "전자식 스로틀 시스템(ETS) 정합성 이상",
+        "P1174" to "전자식 스로틀 시스템(ETS) 1 닫힘 이상"
+    )
+
+    /** 기아 고유. 같은 번호라도 현대와 뜻이 다른 코드가 있어 따로 둔다. */
+    private val KIA_CODES: Map<String, String> = mapOf(
+        "P1000" to "시스템 자가진단 미완료",
+        "P1100" to "맵 센서(MAP, EGR용) 회로 이상",
+        "P1102" to "O2 센서(Bank 1, 센서 1) 히터 회로 높은 입력",
+        "P1105" to "O2 센서(Bank 1, 센서 2) 히터 회로 높은 입력",
+        "P1106" to "맵 센서(MAP) 회로 간헐 높음",
+        "P1107" to "맵 센서(MAP) 회로 간헐 낮음",
+        "P1110" to "전자식 스로틀 시스템(ETS) 이상",
+        "P1111" to "흡기 온도 센서(IAT) 회로 간헐 높음",
+        "P1112" to "흡기 온도 센서(IAT) 회로 간헐 낮음",
+        "P1114" to "냉각수 온도 센서(ECT) 회로 간헐 낮음",
+        "P1115" to "냉각수 온도 센서(ECT) 회로 간헐 높음",
+        "P1118" to "전자식 스로틀 시스템(ETS) 모터 이상",
+        "P1121" to "스로틀 위치 신호 회로 이상",
+        "P1123" to "장기 연료 트림 적응 보정 — 희박",
+        "P1124" to "장기 연료 트림 적응 보정 — 농후",
+        "P1134" to "O2 센서(Bank 1, 센서 1) 신호 이상",
+        "P1151" to "가속 페달 위치 센서(APP) 회로 이상",
+        "P1152" to "가속 페달 위치 센서(APP) 입력 낮음",
+        "P1153" to "가속 페달 위치 센서(APP) 입력 높음",
+        "P1170" to "O2 센서(Bank 1, 센서 1) 중간값 고착"
+    )
+
+    /** KGM(쌍용) 고유. Rexton/Kyron 정비 매뉴얼과 ABS/ESP 자가진단 목록 기준. */
+    private val KGM_CODES: Map<String, String> = mapOf(
+        "P1105" to "대기압 센서 회로 쇼트",
+        "P1106" to "부스트 압력 센서 이상",
+        "P1107" to "대기압 센서 회로 쇼트(접지 쇼트)",
+        "P1109" to "부스트 압력 센서 초기 점검 불량",
+        "P1115" to "냉각수 온도 센서 이상",
+        "P1120" to "가속 페달 센서 #1 이상",
+        "P1121" to "가속 페달 센서 #2 이상",
+        "P1122" to "가속 페달 센서 이상(림프 홈 모드)",
+        "P1123" to "가속 페달 센서 이상(토크 제한 모드)",
+        "P1124" to "가속 페달 센서 고착",
+        "P1149" to "연료 필터 수분 과다",
+        "P1170" to "토크 보정 상한 초과",
+        "P1171" to "1번 인젝터 MDP 이상",
+        "P1172" to "2번 인젝터 MDP 이상",
+        "P1190" to "연료 레일 압력 센서 초기 신호 이상",
+        "P1191" to "연료 레일 압력 상승 너무 느림",
+        "P1192" to "연료 레일 압력 센서 초기 신호 낮음",
+        "P1193" to "연료 레일 압력 센서 초기 신호 높음",
+        "P1201" to "1번 인젝터 회로 쇼트",
+        "P1202" to "2번 인젝터 회로 쇼트",
+        "P1203" to "3번 인젝터 회로 쇼트",
+        "P1235" to "VGT(가변 터보) 작동 이상",
+        "P1253" to "최소 레일 압력 제어 이상(IMV)",
+        "P1254" to "최대 레일 압력 제어 이상(IMV)",
+        "P1500" to "차속 신호 이상",
+        "P1678" to "예열 플러그 단선",
+        "C1051" to "브레이크 압력 센서 입력 이상",
+        "C1061" to "조향각 센서 이상",
+        "C1101" to "배터리 저전압(ABS/ESP)",
+        "C1102" to "배터리 과전압(ABS/ESP)",
+        "C1201" to "브레이크 램프 스위치 이상",
+        "C1202" to "ESP OFF 스위치 이상",
+        "C1301" to "HECU 밸브·밸브 릴레이 이상",
+        "C1302" to "ABS 모터 펌프 이상",
+        "C1401" to "HECU 하드웨어 이상",
+        "C1501" to "센서 초기화 이상"
+    )
+
+    /** 쉐보레(GM Korea 포함) 고유. GM/Chevrolet DTC 목록 기준. */
+    private val GM_CODES: Map<String, String> = mapOf(
+        "P1105" to "2차 진공 센서 회로",
+        "P1106" to "맵 센서(MAP) 회로 간헐 높은 전압",
+        "P1107" to "맵 센서(MAP) 회로 간헐 낮은 전압",
+        "P1108" to "BARO-MAP 센서 비교 값 높음",
+        "P1111" to "흡기 온도 센서(IAT) 회로 간헐 높은 전압",
+        "P1112" to "흡기 온도 센서(IAT) 회로 간헐 낮은 전압",
+        "P1114" to "냉각수 온도 센서(ECT) 회로 간헐 낮은 전압",
+        "P1115" to "냉각수 온도 센서(ECT) 회로 간헐 높은 전압",
+        "P1120" to "스로틀 위치 센서(TP) 1 회로",
+        "P1121" to "스로틀 위치 센서(TP) 회로 간헐 높은 전압",
+        "P1122" to "스로틀 위치 센서(TP) 회로 간헐 낮은 전압",
+        "P1125" to "가속 페달 위치(APP) 시스템",
+        "P1130" to "O2 센서(Bank 1, 센서 1) 회로 낮은 변동",
+        "P1133" to "O2 센서(Bank 1, 센서 1) 스위칭 부족",
+        "P1134" to "O2 센서(Bank 1, 센서 1) 전환 시간 비율 이상",
+        "P1171" to "가속 시 연료 시스템 희박",
+        "P1200" to "인젝터 제어 회로"
+    )
+
+    /** 르노코리아(SM6·QM6가 쓰는 르노 플랫폼) 고유. Renault DTC 목록 기준. */
+    private val RENAULT_CODES: Map<String, String> = mapOf(
+        "P1205" to "DPF(매연 필터) 인젝터 제어 회로",
+        "P1641" to "예열/부가 히터 릴레이 제어 회로 1",
+        "P1642" to "예열/부가 히터 릴레이 제어 회로 2",
+        "P1643" to "예열/부가 히터 릴레이 제어 회로 3",
+        "P1650" to "히터 제어 박스 연결",
+        "P1683" to "배터리 전류 센서",
+        "P17F0" to "CVT 저더(변속기 점검)",
+        "P17F1" to "CVT 저더(제어 밸브 점검)"
+    )
+
+    private val manufacturerCodes: Map<VinDecoder.Manufacturer, Map<String, String>> = mapOf(
+        VinDecoder.Manufacturer.HYUNDAI to HYUNDAI_CODES,
+        VinDecoder.Manufacturer.KIA to KIA_CODES,
+        VinDecoder.Manufacturer.GENESIS to HYUNDAI_CODES,
+        VinDecoder.Manufacturer.KGM_SSANGYONG to KGM_CODES,
+        VinDecoder.Manufacturer.CHEVROLET_GM to GM_CODES,
+        VinDecoder.Manufacturer.RENAULT_KOREA to RENAULT_CODES
+    )
+
+    /** 공통 사전 항목 수(제조사 코드 제외). 기존 호출부·테스트 호환. */
+    fun size(): Int = common.size + manufacturerCodes.values.sumOf { it.size }
+
+    /** 제조사를 모르는 기본 해석. 제조사 고유 코드는 특정 브랜드 설명을 붙이지 않는다. */
+    fun describe(code: String): String = describe(code, VinDecoder.Manufacturer.UNKNOWN)
+
+    /** 제조사를 반영한 고장 코드 설명. */
+    fun describe(code: String, manufacturer: VinDecoder.Manufacturer): String {
         val key = code.uppercase().trim()
-        codes[key]?.let { return it }
-        val family = when (key.firstOrNull()) {
-            'P' -> "동력계통"
-            'C' -> "섀시(주행/제동)"
-            'B' -> "차체(에어백·전장)"
-            'U' -> "차량 네트워크"
-            else -> "알 수 없는 계통"
+        common[key]?.let { return it }
+        if (isManufacturerSpecific(key)) {
+            manufacturerCodes[manufacturer]?.get(key)?.let { return it }
+            return if (manufacturer == VinDecoder.Manufacturer.UNKNOWN) {
+                "${family(key)} 제조사 고유 고장 코드 — 차종을 확인하거나 제조사 정비 매뉴얼 확인 필요"
+            } else {
+                "${manufacturer.label} 고유 고장 코드 — 정비소/제조사 매뉴얼 확인 필요"
+            }
         }
-        return "$family 코드 — 제조사 정비 매뉴얼 확인 필요"
+        return "${family(key)} 코드 — 제조사 정비 매뉴얼 확인 필요"
     }
 
-    fun known(code: String): Boolean = codes.containsKey(code.uppercase().trim())
+    fun known(code: String): Boolean = common.containsKey(code.uppercase().trim())
+
+    /** 공통 사전 또는 해당 제조사 고유 사전에 있는지. */
+    fun known(code: String, manufacturer: VinDecoder.Manufacturer): Boolean {
+        val key = code.uppercase().trim()
+        if (common.containsKey(key)) return true
+        return isManufacturerSpecific(key) && manufacturerCodes[manufacturer]?.containsKey(key) == true
+    }
+
+    /**
+     * 제조사 고유 코드인지. 두 번째 글자가 1 또는 3이면 제조사 고유(P1xxx·P3xxx·C1xxx·B1xxx·U1xxx),
+     * 0 또는 2면 SAE 공통 코드다.
+     */
+    fun isManufacturerSpecific(code: String): Boolean {
+        val key = code.uppercase().trim()
+        if (key.length != 5) return false
+        if (key[0] !in "PCBU") return false
+        return key[1] == '1' || key[1] == '3'
+    }
+
+    private fun family(key: String): String = when (key.firstOrNull()) {
+        'P' -> "동력계통"
+        'C' -> "섀시(주행/제동)"
+        'B' -> "차체(에어백·전장)"
+        'U' -> "차량 네트워크"
+        else -> "알 수 없는 계통"
+    }
 
     /** Two bytes -> `P0133`. */
     fun decode(a: Int, b: Int): String {

@@ -12,6 +12,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.leejimin.carscanner.core.CarSync
+import com.leejimin.carscanner.core.HeaderTitle
 import com.leejimin.carscanner.core.Prefs
 import com.leejimin.carscanner.core.TransportChoice
 import com.leejimin.carscanner.core.TransportKind
@@ -266,7 +267,8 @@ class MainActivity : android.app.Activity(), Vehicle.Listener {
 
     private fun applyStatus(status: Vehicle.Status) {
         if (!::titleView.isInitialized) return
-        titleView.text = prefs.vehicleName
+        // 연결 중 VIN으로 판별된 차종이 있으면 그 이름을, 없으면 설정의 차량 이름을 보여 준다.
+        titleView.text = HeaderTitle.forStatus(status.detectedVehicle, prefs.vehicleName)
         val color = when {
             status.phase == Vehicle.Phase.READY && status.demo -> Palette.AMBER
             status.phase == Vehicle.Phase.READY -> Palette.GREEN

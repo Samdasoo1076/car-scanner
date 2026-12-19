@@ -277,9 +277,9 @@ class Elm327Session(
         return ok
     }
 
-    fun readVin(): String? {
+    fun readVin(timeoutMs: Long = 6000): String? {
         val reply = try {
-            command("0902", 6000)
+            command("0902", timeoutMs)
         } catch (_: Exception) {
             return null
         }

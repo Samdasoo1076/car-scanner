@@ -1,14 +1,18 @@
-# 검증 기록 — Car Scanner 1.2.2 (feat/cluster-ui)
+# 검증 기록 — Car Scanner 1.2.3 (feat/cluster-ui)
 
 빌드 환경: Linux 컨테이너, JDK 17.0.21.1+2, Android SDK Platform 35, build-tools 35.0.0,
 Kotlin 컴파일러 2.0.21 (`work/airpods-battery/.tools` 공유). **실기기·에뮬레이터·차량 ECU 없음**
 (이 SDK에는 emulator·platform-tools가 없습니다).
 
-1.2.2 = 1.2.1(`de26754`) 위에 헤더 [연결] 버튼이 데모 모드로 붙던 버그를 고친 판입니다.
-① `MainActivity.connectNow()`: `prefs.spec().kind == DEMO`면 `prefs.transport = CLASSIC`으로 복구 후 `spec()`을
-다시 읽어 실제 어댑터에 연결(기기 미선택이면 토스트 + `openTab(TAB_DIAG, 1)`), ② `DiagPage`: 데모 칩·`데모 모드 시작`은
-`prefs.transport`를 덮어쓰지 않고 CLASSIC/BLE/WIFI만 저장, ③ 예전 버전이 남긴 `DEMO` 값은 화면을 열거나
-헤더 [연결]을 누를 때 CLASSIC으로 복구. 1.2.1의 내용(SQLite 주행 기록·속도별 경로 지도·데모 경로)은 그대로입니다.
+1.2.3 = 1.2.2(`fb1a7d8`) 위에 VIN 차종 자동 판별과 제조사별 인식(고장 코드·배기량·총주행거리 프로브)을 더한 판입니다.
+① `core/VinDecoder.kt`가 17자리 VIN에서 제조사·차종·연식·배기량 힌트를 판별하고,
+② `Vehicle.connect()`가 연결 성공 뒤 1회 `readVin(2500)`으로 판별해 `Status(detectedVehicle·vin·manufacturer·activeDisplacementCc)`를
+채우며 `MainActivity` 헤더가 `HeaderTitle.forStatus(detectedVehicle, prefs.vehicleName)`로 그리게 했습니다.
+③ `DtcDatabase.describe(code, manufacturer)`가 제조사 고유 코드(P1xxx·C1xxx 등)를 현대/기아/제네시스·KGM(쌍용)·
+쉐보레(GM)·르노코리아 별로 해석하고, 매핑 없는 고유 코드는 타 브랜드 설명 없이 안내합니다.
+④ `Vehicle.buildSample()`의 Speed-Density 계산은 VIN 판별 배기량을 세션 한정으로 우선 적용하고 설정값 998cc는 덮어쓰지 않습니다.
+⑤ `ClusterOdometer.read(session, manufacturer)`는 현대/기아/제네시스·UNKNOWN일 때만 `7C6`·`7E0` 프로브를 보내고,
+타 제조사는 표준 `01 A6`만 씁니다. 1.2.2의 데모 고정 수정과 1.2.1의 SQLite·경로 지도는 그대로입니다.
 
 ## 1. 빌드
 
@@ -17,7 +21,7 @@ python3 scripts/build-apk.py
 1/6 Compile Android resources
 2/6 Compile application
 3/6 Compile and run unit tests
-OK (228 tests)
+OK (270 tests)
 4/6 Convert application to DEX
 5/6 Align and sign APK
 6/6 Verify APK
@@ -25,19 +29,28 @@ Verifies
 Verified using v2 scheme (APK Signature Scheme v2): true
 Verified using v3 scheme (APK Signature Scheme v3): true
 Number of signers: 1
-Created /workspace/work/car-scanner/dist/app-debug.apk (993684 bytes)
+Created /workspace/work/car-scanner/dist/app-debug.apk (1005972 bytes)
 ```
 
-서명은 기존 `keystore/debug.keystore`(`CN=Android Debug`)를 그대로 써서 1.0.0~1.2.1 위에 덮어 설치할 수 있습니다.
+서명은 기존 `keystore/debug.keystore`(`CN=Android Debug`)를 그대로 써서 1.0.0~1.2.2 위에 덮어 설치할 수 있습니다.
 
 ## 2. 단위 테스트 (JUnit 4.13.2)
 
 ```
 JUnit version 4.13.2
-OK (228 tests)
+OK (270 tests)
 ```
 
-1.2.2에서 **`TransportChoiceTest` 10건을 새로 추가**했습니다(1.2.1의 218건 + 10건 = 228건).
+1.2.3에서 **42건을 새로 추가**했습니다(1.2.2의 228건 + 42건 = 270건).
+
+| 테스트 클래스 | 건수 | 검증 내용 |
+| --- | --- | --- |
+| **`VinDecoderTest`** | 24 | 티볼리(KPBXH/KPT26)·모닝(KNAB)·레이(KNAC)·K3(KNAF)·K5·스포티지·쏘렌토·아반떼·쏘나타·그랜저·캐스퍼·투싼·싼타페·트랙스·크루즈·말리부·스파크·SM6·QM6·제네시스 WMI/VDS/배기량 힌트, 수입차 WMI(BMW/벤츠/테슬라/토요타/혼다/닛산/폭스바겐/아우디/볼보/포드/GM), 연식 표(2001~2030), 매핑 없는 모델의 제조사+연식 폴백(모닝·티볼리 오표시 방지), 형식 오류 `null`(16/18자리·I/O/Q·공백), 소문자 정규화 |
+| **`DtcDatabaseTest`** | 11 | 공통 코드의 제조사 무관 해석, 제조사 고유 코드 판별, 현대/기아 같은 P1102의 다른 뜻, 기아에 없는 P1103에 현대 설명이 새지 않음, 제네시스=현대 계열, KGM(쌍용)·쉐보레(GM)·르노코리아 코드, 미매핑 고유 코드의 브랜드별 안전 안내, `known(code, manufacturer)` |
+| **`HeaderTitleTest`** | 4 | 헤더 차량 이름 우선순위(연결 중 `detectedVehicle` > 설정 이름, VIN 없음/IDLE 폴백, 공백 다듬기, 둘 다 빈 값 방어) |
+| **`ClusterOdometerTest`**(추가 3건) | 28 | 타 제조사(KGM/쉐보레/르노/토요타/BMW)에서 `7C6`·`7E0` 명령을 전혀 보내지 않고 `타 제조사(…) — 표준 OBD 01 A6만 조회`를 남김, 현대/기아/제네시스/UNKNOWN만 프로브 허용, 해당 제조사에서는 기존 7C6 조회·7DF 복구 그대로 |
+
+1.2.2 이하의 228건(`TransportChoiceTest` 10건 포함)은 그대로입니다.
 
 | 테스트 클래스 | 건수 | 검증 내용 |
 | --- | --- | --- |

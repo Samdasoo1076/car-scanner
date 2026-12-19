@@ -55,7 +55,15 @@ object Vehicle {
         val voltage: Double? = null,
         val supportedCount: Int = 0,
         val demo: Boolean = false,
-        val transportLabel: String = ""
+        val transportLabel: String = "",
+        /** 이번 연결에서 읽은 17자리 VIN. 못 읽으면 빈 값. */
+        val vin: String = "",
+        /** VIN으로 판별한 차량 표시 이름. 연결 중에는 헤더가 이 값을 우선한다. */
+        val detectedVehicle: String = "",
+        /** VIN/WMI로 판별한 제조사. 고장 코드 사전·총주행거리 프로브를 가른다. */
+        val manufacturer: VinDecoder.Manufacturer = VinDecoder.Manufacturer.UNKNOWN,
+        /** 이번 세션에 실제로 적용한 배기량(cc). VIN으로 판별하지 못하면 설정값. */
+        val activeDisplacementCc: Int = 0
     )
 
     data class Sample(
@@ -134,8 +142,14 @@ object Vehicle {
     @Volatile private var generation = 0
     private var worker: Thread? = null
     private var displacementCc = 998
+    /** 이번 연결에서 VIN으로 판별한 배기량(cc). 0이면 설정값([displacementCc])을 쓴다. 세션 한정. */
+    @Volatile private var sessionDisplacementCc = 0
     private var pollIntervalMs = 220L
     private var lastSampleAt = 0L
+
+    /** 지금 연비 계산에 실제로 쓰는 배기량(cc). VIN 판별값이 있으면 설정값보다 우선한다. */
+    val effectiveDisplacementCc: Int
+        get() = if (sessionDisplacementCc > 0) sessionDisplacementCc else displacementCc
 
     @Volatile private var recorder: CsvRecorder? = null
     @Volatile private var recordingStartedAt = 0L
@@ -217,15 +231,46 @@ object Vehicle {
                     return@Thread
                 }
                 val monitor = try { newSession.readMonitorStatus() } catch (_: Exception) { null }
+                val demo = spec.kind == TransportKind.DEMO
+                // VIN은 연결에 성공한 뒤 1회만 시도한다. 못 읽는 구형 차·클론이어도 연결은 그대로 진행한다.
+                val vinText = if (demo) {
+                    DEMO_VIN
+                } else {
+                    try { newSession.readVin(VIN_READ_TIMEOUT_MS) } catch (_: Exception) { null } ?: ""
+                }
+                if (generation != myGeneration) {
+                    newSession.disconnect(); return@Thread
+                }
+                val identity = if (demo) null else VinDecoder.decode(vinText)
+                val detectedName = when {
+                    demo -> DEMO_VEHICLE_NAME
+                    identity != null -> identity.displayName
+                    else -> ""
+                }
+                val detectedManufacturer = when {
+                    demo -> VinDecoder.Manufacturer.KIA
+                    identity != null -> identity.manufacturer
+                    else -> VinDecoder.Manufacturer.UNKNOWN
+                }
+                val detectedCc = when {
+                    demo -> DEMO_DISPLACEMENT_CC
+                    identity?.displacementCc != null -> identity.displacementCc
+                    else -> 0
+                }
+                sessionDisplacementCc = detectedCc.coerceIn(0, 8000)
                 status = Status(
                     Phase.READY,
                     "연결됨",
-                    adapter = if (spec.kind == TransportKind.DEMO) "ELM327 v1.5 (데모)" else newSession.adapterId,
+                    adapter = if (demo) "ELM327 v1.5 (데모)" else newSession.adapterId,
                     protocol = newSession.protocolName,
                     voltage = newSession.voltage,
                     supportedCount = newSession.supportedPids.size,
-                    demo = spec.kind == TransportKind.DEMO,
-                    transportLabel = spec.describe()
+                    demo = demo,
+                    transportLabel = spec.describe(),
+                    vin = vinText,
+                    detectedVehicle = detectedName,
+                    manufacturer = detectedManufacturer,
+                    activeDisplacementCc = effectiveDisplacementCc
                 )
                 dispatchStatus()
                 trip.reset()
@@ -276,6 +321,7 @@ object Vehicle {
 
     private fun stopInternal(message: String) {
         running = false
+        sessionDisplacementCc = 0
         generation++
         worker?.interrupt()
         worker = null
@@ -544,7 +590,8 @@ object Vehicle {
                 return OdometerAttempt(standard, fresh = true)
             }
         }
-        val cluster = try { ClusterOdometer.read(elm) } catch (_: Exception) { null }
+        // 7C6·7E0 프로브는 현대/기아/제네시스 전용이다. 타 제조사(VIN 판별)는 표준 01 A6만 쓴다.
+        val cluster = try { ClusterOdometer.read(elm, status.manufacturer) } catch (_: Exception) { null }
         if (cluster != null) {
             publishOdometer(cluster.km, cluster.source)
             return OdometerAttempt(cluster.km.toDouble(), fresh = true)
@@ -576,7 +623,8 @@ object Vehicle {
         synchronized(latest) { latest.putAll(readings) }
         val snapshot: Map<Int, Double> = synchronized(latest) { LinkedHashMap(latest) }
         val maf = snapshot[0x10]
-        val rate = FuelMath.fuelRate(maf, snapshot[0x0B], snapshot[0x0C], snapshot[0x0F], displacementCc.toDouble())
+        // MAF가 있는 차는 MAF가 우선이고, Speed-Density 폴백일 때만 이번 세션 배기량을 쓴다.
+        val rate = FuelMath.fuelRate(maf, snapshot[0x0B], snapshot[0x0C], snapshot[0x0F], effectiveDisplacementCc.toDouble())
         val speed = snapshot[0x0D]
         val sample = Sample(
             timeMs = now,
@@ -692,6 +740,14 @@ object Vehicle {
             null
         }
     }
+
+    /** 데모 모드의 차량 표시: 2016 기아 더 뉴 모닝(TA) 1.0 시뮬레이터. */
+    const val DEMO_VEHICLE_NAME = "기아 더 뉴 모닝 (TA) 1.0"
+    const val DEMO_VIN = "KNAB2511BGT123456"
+    const val DEMO_DISPLACEMENT_CC = 998
+
+    /** VIN 조회 1회에 기다리는 시간. 응답 없는 차에서 연결 시작이 오래 걸리지 않게 짧게 둔다. */
+    private const val VIN_READ_TIMEOUT_MS = 2500L
 
     private class CsvRecorder(val file: File) {
         private val writer: BufferedWriter = BufferedWriter(FileWriter(file, false))
