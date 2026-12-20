@@ -176,6 +176,15 @@ object TransportChoice {
         val needsDevice: Boolean
     )
 
+    /**
+     * 페어링된 기기 이름으로 블루투스 통신 방식을 고른다(양방향).
+     * 이름에 "BLE"가 들어 있으면 [TransportKind.BLE], 아니면 일반 SPP인 [TransportKind.CLASSIC]이다.
+     * 예전에는 BLE 기기를 누를 때만 BLE로 바꾸고, 일반 SPP 기기(예: "OBD2")를 다시 눌러도
+     * CLASSIC으로 되돌리지 않아 저장 방식과 화면 선택이 BLE에 머물렀다.
+     */
+    fun kindForDeviceName(deviceName: String): TransportKind =
+        if (deviceName.contains("BLE", ignoreCase = true)) TransportKind.BLE else TransportKind.CLASSIC
+
     fun headerConnect(storedTransport: String?, deviceAddress: String): HeaderPlan {
         val raw = runCatching { TransportKind.valueOf(storedTransport ?: "") }.getOrNull()
         val kind = stored(storedTransport)

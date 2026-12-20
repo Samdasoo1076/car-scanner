@@ -103,6 +103,43 @@ class TransportChoiceTest {
         assertFalse(TransportChoice.headerConnect("WIFI", "").needsDevice)
     }
 
+    // ---------------------------------------------------------------- 페어링 기기 이름 → 통신 방식 (1.2.4)
+
+    @Test
+    fun `이름에 BLE가 있으면 BLE로 고른다`() {
+        assertEquals(TransportKind.BLE, TransportChoice.kindForDeviceName("VEEPEAK BLE"))
+        assertEquals(TransportKind.BLE, TransportChoice.kindForDeviceName("OBDLink MX+ BLE"))
+        assertEquals(TransportKind.BLE, TransportChoice.kindForDeviceName("ble-elm327"))
+        assertEquals(TransportKind.BLE, TransportChoice.kindForDeviceName("My Ble Adapter"))
+    }
+
+    @Test
+    fun `일반 SPP 기기 이름은 CLASSIC으로 고른다`() {
+        assertEquals(TransportKind.CLASSIC, TransportChoice.kindForDeviceName("OBD2"))
+        assertEquals(TransportKind.CLASSIC, TransportChoice.kindForDeviceName("OBDII"))
+        assertEquals(TransportKind.CLASSIC, TransportChoice.kindForDeviceName("V-LINK"))
+        assertEquals(TransportKind.CLASSIC, TransportChoice.kindForDeviceName(""))
+    }
+
+    @Test
+    fun `BLE 기기를 고른 뒤 일반 SPP 기기를 다시 누르면 CLASSIC으로 되돌아온다`() {
+        // 예전 버그: BLE 이름일 때만 BLE로 바꾸고, OBD2 같은 SPP 기기를 눌러도 CLASSIC으로 안 돌아왔다.
+        var stored = TransportChoice.kindForDeviceName("VEEPEAK BLE").name
+        assertEquals("BLE", stored)
+
+        val next = TransportChoice.kindForDeviceName("OBD2")
+        stored = next.name
+        assertEquals(TransportKind.CLASSIC, next)
+        assertEquals("CLASSIC", stored)
+        assertEquals(TransportKind.CLASSIC, TransportChoice.headerConnect(stored, "11:22:33:44:55:66").kind)
+    }
+
+    @Test
+    fun `기기 이름 선택 결과는 prefs에 저장할 문자열과 일치한다`() {
+        assertEquals("BLE", TransportChoice.persisted(TransportChoice.kindForDeviceName("My BLE OBD")))
+        assertEquals("CLASSIC", TransportChoice.persisted(TransportChoice.kindForDeviceName("OBD2")))
+    }
+
     @Test
     fun `상단 연결 - 저장 값이 없거나 깨졌으면 CLASSIC으로 시도한다`() {
         val missing = TransportChoice.headerConnect(null, "AA:BB")

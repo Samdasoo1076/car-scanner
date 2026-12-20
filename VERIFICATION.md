@@ -1,18 +1,19 @@
-# 검증 기록 — Car Scanner 1.2.3 (feat/cluster-ui)
+# 검증 기록 — Car Scanner 1.2.4 (feat/cluster-ui)
 
 빌드 환경: Linux 컨테이너, JDK 17.0.21.1+2, Android SDK Platform 35, build-tools 35.0.0,
 Kotlin 컴파일러 2.0.21 (`work/airpods-battery/.tools` 공유). **실기기·에뮬레이터·차량 ECU 없음**
 (이 SDK에는 emulator·platform-tools가 없습니다).
 
-1.2.3 = 1.2.2(`fb1a7d8`) 위에 VIN 차종 자동 판별과 제조사별 인식(고장 코드·배기량·총주행거리 프로브)을 더한 판입니다.
-① `core/VinDecoder.kt`가 17자리 VIN에서 제조사·차종·연식·배기량 힌트를 판별하고,
-② `Vehicle.connect()`가 연결 성공 뒤 1회 `readVin(2500)`으로 판별해 `Status(detectedVehicle·vin·manufacturer·activeDisplacementCc)`를
-채우며 `MainActivity` 헤더가 `HeaderTitle.forStatus(detectedVehicle, prefs.vehicleName)`로 그리게 했습니다.
-③ `DtcDatabase.describe(code, manufacturer)`가 제조사 고유 코드(P1xxx·C1xxx 등)를 현대/기아/제네시스·KGM(쌍용)·
-쉐보레(GM)·르노코리아 별로 해석하고, 매핑 없는 고유 코드는 타 브랜드 설명 없이 안내합니다.
-④ `Vehicle.buildSample()`의 Speed-Density 계산은 VIN 판별 배기량을 세션 한정으로 우선 적용하고 설정값 998cc는 덮어쓰지 않습니다.
-⑤ `ClusterOdometer.read(session, manufacturer)`는 현대/기아/제네시스·UNKNOWN일 때만 `7C6`·`7E0` 프로브를 보내고,
-타 제조사는 표준 `01 A6`만 씁니다. 1.2.2의 데모 고정 수정과 1.2.1의 SQLite·경로 지도는 그대로입니다.
+1.2.4 = 1.2.3(`1addb97`) 위에 블루투스 연결 간헐 실패 버그 3건을 고친 판입니다.
+① `core/SppConnect.kt`가 "SPP_UUID 소켓 생성 + `connect()`"를 한 시도로 묶어, `connect()` 실패에서도
+실패 소켓을 닫고 350ms 뒤(인터럽트 시 즉시 중단) 리플렉션 채널 1 소켓으로 폴백합니다
+(`BluetoothClassicTransport.connect()`가 이 헬퍼를 씁니다).
+② `core/ReconnectGate.kt`가 새 연결 워커 스레드에서 이전 워커 종료를 최대 1500ms 기다리고,
+직전 소켓 해제 시각 기준 최소 350ms 쿨다운이 남았으면 남은 시간만 기다립니다. 메인(UI) 스레드는 기다리지 않으며
+`generation != myGeneration` 이면 즉시 중단합니다(`Vehicle.connect()`/`stopInternal()`/`fail()`/`releaseSession()`).
+③ `TransportChoice.kindForDeviceName()`이 `BLE` 포함 여부로 `BLE`/`CLASSIC`을 양방향으로 정하고,
+`DiagPage.renderDevices()`의 기기 선택 `onClick`이 `prefs.transport`와 화면 `kind`를 함께 갱신합니다.
+1.2.3의 VIN 차종 자동 판별·제조사별 DTC·배기량·`7C6` 분기와 1.2.2의 데모 고정 수정은 그대로입니다.
 
 ## 1. 빌드
 
@@ -21,7 +22,9 @@ python3 scripts/build-apk.py
 1/6 Compile Android resources
 2/6 Compile application
 3/6 Compile and run unit tests
-OK (270 tests)
+JUnit version 4.13.2
+Time: 11.598
+OK (293 tests)
 4/6 Convert application to DEX
 5/6 Align and sign APK
 6/6 Verify APK
@@ -32,42 +35,28 @@ Number of signers: 1
 Created /workspace/work/car-scanner/dist/app-debug.apk (1005972 bytes)
 ```
 
-서명은 기존 `keystore/debug.keystore`(`CN=Android Debug`)를 그대로 써서 1.0.0~1.2.2 위에 덮어 설치할 수 있습니다.
+서명은 기존 `keystore/debug.keystore`(`CN=Android Debug`)를 그대로 써서 1.0.0~1.2.3 위에 덮어 설치할 수 있습니다.
 
 ## 2. 단위 테스트 (JUnit 4.13.2)
 
 ```
 JUnit version 4.13.2
-OK (270 tests)
+OK (293 tests)
 ```
 
-1.2.3에서 **42건을 새로 추가**했습니다(1.2.2의 228건 + 42건 = 270건).
+1.2.4에서 **23건을 새로 추가**했습니다(1.2.3의 270건 + 23건 = 293건).
 
 | 테스트 클래스 | 건수 | 검증 내용 |
 | --- | --- | --- |
-| **`VinDecoderTest`** | 24 | 티볼리(KPBXH/KPT26)·모닝(KNAB)·레이(KNAC)·K3(KNAF)·K5·스포티지·쏘렌토·아반떼·쏘나타·그랜저·캐스퍼·투싼·싼타페·트랙스·크루즈·말리부·스파크·SM6·QM6·제네시스 WMI/VDS/배기량 힌트, 수입차 WMI(BMW/벤츠/테슬라/토요타/혼다/닛산/폭스바겐/아우디/볼보/포드/GM), 연식 표(2001~2030), 매핑 없는 모델의 제조사+연식 폴백(모닝·티볼리 오표시 방지), 형식 오류 `null`(16/18자리·I/O/Q·공백), 소문자 정규화 |
-| **`DtcDatabaseTest`** | 11 | 공통 코드의 제조사 무관 해석, 제조사 고유 코드 판별, 현대/기아 같은 P1102의 다른 뜻, 기아에 없는 P1103에 현대 설명이 새지 않음, 제네시스=현대 계열, KGM(쌍용)·쉐보레(GM)·르노코리아 코드, 미매핑 고유 코드의 브랜드별 안전 안내, `known(code, manufacturer)` |
-| **`HeaderTitleTest`** | 4 | 헤더 차량 이름 우선순위(연결 중 `detectedVehicle` > 설정 이름, VIN 없음/IDLE 폴백, 공백 다듬기, 둘 다 빈 값 방어) |
-| **`ClusterOdometerTest`**(추가 3건) | 28 | 타 제조사(KGM/쉐보레/르노/토요타/BMW)에서 `7C6`·`7E0` 명령을 전혀 보내지 않고 `타 제조사(…) — 표준 OBD 01 A6만 조회`를 남김, 현대/기아/제네시스/UNKNOWN만 프로브 허용, 해당 제조사에서는 기존 7C6 조회·7DF 복구 그대로 |
+| **`SppConnectTest`** | 7 | 기본 폴백 대기 350ms, 표준 SPP 성공 시 폴백·대기 없음, 표준 소켓 생성 실패 → 350ms 뒤 채널 1, **표준 `connect()` 실패 → 실패 소켓 close → 350ms 대기 → 채널 1 open+connect 순서**, 두 시도 모두 실패 시 양쪽 소켓 close + 두 원인 담은 `IOException`, 채널 1 소켓 생성 실패, 폴백 대기 중 인터럽트 시 채널 1을 열지 않고 즉시 종료(<250ms) |
+| **`ReconnectGateTest`** | 12 | 기본값 1500ms/350ms, 이전 워커·해제 시각 없으면 즉시 통과, 살아 있는 이전 워커가 끝날 때까지 대기, 제한 시간 안에 안 끝나면 제한 시간만 대기하고 진행, 해제 직후 쿨다운 350ms 전체 대기, 지난 시간만큼 남은 시간만 대기(150ms), 쿨다운 경과 시 무대기, 이전 워커를 기다린 시간도 쿨다운에 반영, 이미 교체(`isCurrent=false`)면 이전 워커를 기다리지 않고 즉시 false, 워커 대기 후 교체됐으면 쿨다운 없이 false, 쿨다운 대기 중 인터럽트 시 즉시 종료(<250ms), 자기 자신이 이전 워커여도 교착 없음 |
+| **`TransportChoiceTest`**(추가 4건) | 14 | 이름에 `BLE` 포함(대소문자 무관) → BLE, 일반 SPP(`OBD2`·`OBDII`·`V-LINK`·빈 이름) → CLASSIC, BLE 기기 선택 뒤 SPP 기기를 다시 누르면 CLASSIC으로 복귀하고 `headerConnect`도 CLASSIC, `persisted()` 저장 문자열과 일치 |
 
-1.2.2 이하의 228건(`TransportChoiceTest` 10건 포함)은 그대로입니다.
-
-| 테스트 클래스 | 건수 | 검증 내용 |
-| --- | --- | --- |
-| **`TransportChoiceTest`** | 10 | `persisted()`가 CLASSIC/BLE/WIFI만 저장하고 DEMO는 null(덮어쓰지 않음), BLE→데모 선택 뒤에도 저장 값 BLE 유지, `stored()`가 예전 `DEMO`·빈 값·알 수 없는 값을 CLASSIC으로 읽음, `headerConnect()`가 DEMO 저장 시 CLASSIC 복구(`recoveredFromDemo`)·기기 없으면 설정 안내(`needsDevice`)·WIFI는 주소 없이도 연결·실제 방식은 복구 없이 그대로 시도 |
-
-1.2.1의 218건(1.2.0 대비 37건 추가: `TripDatabaseTest`·`TripRouteTest`·`TripMapTest`·`TripExportTest` 등)은 그대로입니다.
-
-| 테스트 클래스 | 건수 | 검증 내용 |
-| --- | --- | --- |
-| `ProtocolTest`·`PidAndDtcTest`·`AnalyticsTest`·`DemoSessionTest`·`CarSyncTest`·`DrivingLoopTest`·`ClusterOdometerTest`·`KeepAliveTest`·`TripSyncTest`·`ThemeTest` | 150 | (1.2.0 그대로) 프로토콜·PID·DTC·연비·데모·동기화·계기판 주행거리·연결 유지·테마 |
-| `PlaceNameTest` | 8 | 지명 만들기 + 위치 정책. 수집 주기를 10초·50m → **5초·30m**(경로 기록용)로 바꾼 것 반영 |
-| `LocationPolicyTest` | 7 | 하버사인 거리, 첫 좌표 조회, 250m/45초 재조회 규칙 (그대로) |
-| `TripHistoryTest` | 10 | 1.2.0 SharedPreferences JSON 읽기(1회 이전용) 왕복·정렬, `출발지 → 도착지` 제목, 저장 필드(`demo`·`maxSpeedKmh`·`clientId`·`routeSynced`), 주행 시간. 60건 제한 검사는 제거 |
-| **`TripDatabaseTest`** | 8 | `car-scanner.db` 이름·버전, `trips` 필수 13개 컬럼(`client_id`·`route_synced` 포함), `started_at_ms` UNIQUE, `trip_points` 7개 컬럼, `idx_trip_points_trip`·`idx_trips_client`, 자동 삭제(LIMIT/DELETE) 없음, 1회 이전 플래그 |
-| **`TripRouteTest`** | 11 | 첫 점 항상 기록, 정차 중(15m 미만) 중복 방지, 30m 이상 즉시 기록, 30m 미만은 5초 후, 순번(seq), 도착 점 덧붙임, 음수·NaN 속도 0 처리, 갱신 주기 5초·30m, 데모 경로(가락동→잠실 2.4km) 보간·랩, 데모 주행이 속도대로 점을 만드는지 |
-| **`TripMapTest`** | 13 | 속도 5단계 색 경계(0/20/40/60/80), 음수·NaN, 범례 순서, 선분 속도=두 점 평균·색, 지도 범위·최소 폭, 5,000점→1,000점 솎아 내기(첫·마지막 보존), `오늘 08:42 ~ 09:06 (24분)`·자정 넘김·월일 표기, 걸린 시간 문구 |
-| **`TripExportTest`** | 5 | `client_id` 고정 UUID(같은 시작 시각=같은 값, 36자), JSON 한 건에 머리+`points` 배열, JSON 왕복, 지정 id·`route_synced` 반영, 저장 형식 필드 |
+1.2.3 이하의 270건(`VinDecoderTest` 24 · `DtcDatabaseTest` 11 · `HeaderTitleTest` 4 · `ClusterOdometerTest` 28 ·
+`ProtocolTest`·`PidAndDtcTest`·`AnalyticsTest`·`DemoSessionTest`·`CarSyncTest`·`DrivingLoopTest`·`KeepAliveTest`·
+`TripSyncTest`·`ThemeTest` 150 · `PlaceNameTest` 8 · `LocationPolicyTest` 7 · `TripHistoryTest` 10 ·
+`TripDatabaseTest` 8 · `TripRouteTest` 11 · `TripMapTest` 13 · `TripExportTest` 5 · `TransportChoiceTest` 기존 10)은 그대로입니다.
+1.2.3의 42건은 `VinDecoderTest` 24, `DtcDatabaseTest` 11, `HeaderTitleTest` 4, `ClusterOdometerTest` 추가 3건입니다.
 
 실행 로그: `build/apk/unit-tests.txt`
 
@@ -77,33 +66,14 @@ OK (270 tests)
 
 ## 3. 경로 지도 렌더 확인 (실기기 대신 스크립트로)
 
-`scripts/check-map-html.py`가 `TripMapDialog.kt`의 **실제 HTML 템플릿·스크립트를 그대로 뽑아**, Kotlin과 같은
-치환 규칙으로 샘플 경로(79점, 0~110 km/h)를 채운 뒤 QuickJS + 기록형 가짜 Canvas에서 실행합니다.
-
-```
-ONLINE  {"zoom":14,"w":390,"h":600,"minX":92,"maxX":298,"minY":151,"maxY":449,
-         "lineTo":156,"strokes":74,"arcs":4,"images":6,"texts":3,
-         "colors":["#FBBF24","#34D399","#38BDF8","#FB923C","#F87171", ...],
-         "labels":["출발","도착","© OpenStreetMap · © CARTO"],"offline":false,"loaded":6,"failed":0}
-OFFLINE {..., "images":0, "failed":6, "offline":true, "labels":[...,"오프라인 · 격자 지도"]}
-problems: none
-```
-
-확인한 것:
-
-- 자리표시자(`$PATH` 등)가 하나도 남지 않고 스크립트가 예외 없이 실행된다.
-- `fit()`이 줌 14를 고르고, 경로 전체가 화면(390×600) 안에 들어온다(92~298 × 151~449).
-- 선분 73개(79점)에 다섯 단계 색이 모두 쓰이고, 출발·도착 핀 4개(그림자+본체)와 라벨이 그려진다.
-- 타일이 로드되면 이미지 6장을 깔고, 모두 실패하면 `offline`이 켜져 격자 위에 경로만 그리고
-  `오프라인 · 격자 지도`를 표시한다(이때도 선분은 그대로).
-- 샘플 HTML은 `build/map-sample.html`(저장소 미포함)에 남습니다.
-
-실제 `WebView`의 픽셀·타일 로딩·핀치/스크롤 감각은 실기기에서 확인해야 합니다(아래 5번).
+1.2.1에서 추가한 `scripts/check-map-html.py` 검증은 그대로입니다(1.2.4에서 지도 코드를 바꾸지 않았습니다).
+`TripMapDialog.kt`의 실제 HTML 템플릿·스크립트를 뽑아 QuickJS + 기록형 가짜 Canvas로 실행해 확대 14,
+출발·도착 핀, 다섯 단계 속도 색, 오프라인 격자 폴백을 확인합니다.
 
 ## 4. 매니페스트 / APK 검증 (`aapt dump badging`, `apksigner`)
 
 ```
-package: name='com.leejimin.carscanner' versionCode='8' versionName='1.2.2'
+package: name='com.leejimin.carscanner' versionCode='10' versionName='1.2.4' platformBuildVersionName='15' platformBuildVersionCode='35' compileSdkVersion='35' compileSdkVersionCodename='15'
 sdkVersion:'26'  targetSdkVersion:'35'
 uses-permission: BLUETOOTH(maxSdk 30) · BLUETOOTH_ADMIN(maxSdk 30) · ACCESS_FINE_LOCATION ·
                  ACCESS_COARSE_LOCATION · BLUETOOTH_SCAN(neverForLocation) · BLUETOOTH_CONNECT ·
@@ -112,28 +82,26 @@ uses-permission: BLUETOOTH(maxSdk 30) · BLUETOOTH_ADMIN(maxSdk 30) · ACCESS_FI
 application-debuggable
 ```
 
-- 권한은 1.2.0과 동일합니다(새 권한 없음). 경로 지도 타일은 기존 `INTERNET`을 씁니다.
+- 권한은 1.2.0과 동일합니다(새 권한 없음).
 - `apksigner verify --verbose`: v2·v3 서명 유효, 서명자 1명. `zipalign -c 4`: 정렬 정상.
-- DEX 확인: `TripDatabase`·`TripSchema`·`TripStore`·`TripPoint`·`TripExport`·`TripIds`·`TripRoute`·
-  `TripPathRecorder`·`TripSpeeds`·`TripPath`·`TripFormat`·`TripMapDialog`와 1.2.2의 `TransportChoice`(메서드
-  `persisted`·`stored`·`headerConnect`, `HeaderPlan.recoveredFromDemo`·`needsDevice`)가 들어 있고,
-  옛 `TripHistoryStore` 문자열은 **0건**(완전히 교체됨).
+- DEX 확인: 이번에 추가한 `SppConnect`(3회)·`ReconnectGate`(3회)·`TransportChoice.kindForDeviceName`(1회) 문자열이
+  `classes.dex`에 들어 있고, 1.2.3의 `VinDecoder`·`DtcDatabase` 등 기존 클래스가 유지됩니다.
 
 ### 산출물
 
 | 항목 | 값 |
 | --- | --- |
-| APK | `/workspace/downloads/car-scanner-1.2.2-preview.apk` (993,684 bytes) |
-| SHA-256 | `d850ed56e3e41bd14578ab7ec6a4b840966fdb37d09b64e4fb5a44d991ec6b57` |
-| 소스 | `feat/cluster-ui` HEAD (1.2.2, 1.2.1 `de26754` 위) |
-| versionCode / versionName | 8 / 1.2.2 |
-| 서명 | debug keystore (CN=Android Debug) — 1.2.1 위에 덮어 설치 가능 |
+| APK | `/workspace/downloads/car-scanner-1.2.4-preview.apk` (1,005,972 bytes) |
+| SHA-256 | `9136e68dcf8e089cf5c61b57ee13a8f50f08e16f513c6490b14d00c4d442bbd6` |
+| 소스 | `feat/cluster-ui` HEAD (1.2.4, 1.2.3 `1addb97` 위) |
+| versionCode / versionName | 10 / 1.2.4 |
+| 서명 | debug keystore (CN=Android Debug) — 1.2.3 위에 덮어 설치 가능 |
 
 ## 5. 검증하지 못한 것
 
-- **1.2.2 버그 수정의 실기기 확인**: 에뮬레이터·실기기·ELM327이 없어 `DiagPage`에서 데모를 고른 뒤 헤더 [연결]을
-  누르는 터치 흐름 자체는 확인하지 못했습니다. 규칙(`TransportChoice`)은 단위 테스트 10건으로 검증했고,
-  `MainActivity.connectNow()`·`connectCurrent()`·`DiagPage` 호출부는 코드 검토로만 확인했습니다.
+- **1.2.4 수정의 실기기 확인**: 에뮬레이터·실기기·ELM327이 없어 실제 어댑터와의 재연결·채널 1 폴백은 확인하지
+  못했습니다. 규칙(`SppConnect`·`ReconnectGate`)은 순수 Kotlin 헬퍼로 분리해 단위 테스트 19건으로 검증했고,
+  `BluetoothClassicTransport.connect()`·`Vehicle`·`DiagPage.renderDevices()` 호출부는 코드 검토로만 확인했습니다.
 - **실기기 렌더링**: 에뮬레이터가 없어 지도 화면의 실제 픽셀, `WebView` 타일 로딩, 다크/라이트 테마 전환을
   눈으로 확인하지 못했습니다. 위 3번은 앱과 같은 HTML/JS를 별도 엔진에서 돌린 결과입니다.
 - **실차 GPS 경로**: 실제 주행에서 5초·30m 간격 위치가 쌓이는지, 지하주차장·터널에서 점이 끊기는 모습은 미확인.

@@ -520,10 +520,10 @@ class DiagPage(host: MainActivity) : TabPage(host) {
                     onClick = {
                         prefs.deviceAddress = device.address
                         prefs.deviceName = name
-                        if (name.uppercase().contains("BLE")) {
-                            prefs.transport = TransportKind.BLE.name
-                            kind = TransportKind.BLE
-                        }
+                        // BLE 기기면 BLE, 일반 SPP 기기면 CLASSIC으로 양방향 맞춘다.
+                        val next = TransportChoice.kindForDeviceName(name)
+                        prefs.transport = next.name
+                        kind = next
                         renderSettings()
                     }
                 ).view

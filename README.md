@@ -6,11 +6,12 @@ Car Scanner ELM OBD2의 **공개된 화면 구성과 기능**만 참고했고, �
 (상용 앱의 APK/바이너리는 사용하지 않았습니다).
 
 - 패키지: `com.leejimin.carscanner`
-- 버전: `1.2.3` (versionCode 9) — VIN 차종 자동 판별(홈 헤더 차량 이름 반영) + 제조사별 고장 코드·배기량·총주행거리 프로브 분기
-  (1.2.0의 풀블리드 계기판 4탭 UI·출발·도착 지점 기록, 1.2.1의 SQLite·경로 지도, 1.2.2의 데모 고정 수정 위에 이어서)
+- 버전: `1.2.4` (versionCode 10) — 블루투스 연결 간헐 실패 수정(SPP connect 폴백·재연결 쿨다운·페어링 기기 선택 양방향 동기화)
+  (1.2.0의 풀블리드 계기판 4탭 UI·출발·도착 지점 기록, 1.2.1의 SQLite·경로 지도, 1.2.2의 데모 고정 수정,
+  1.2.3의 VIN 차종 자동 판별·제조사별 고장 코드·배기량·총주행거리 프로브 분기 위에 이어서)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 순수 Android SDK + Kotlin stdlib (AndroidX·AAR·Gradle 의존성 없음)
-- APK: 1.2.3도 지민님 실기기 확인 전이라 릴리스하지 않았습니다. 미리보기 빌드는
+- APK: 1.2.4도 지민님 실기기 확인 전이라 릴리스하지 않았습니다. 미리보기 빌드는
   `feat/cluster-ui` 브랜치의 `dist/app-debug.apk`(서명: 기존 debug keystore)로 나옵니다.
   (빌드 산출물 `dist/`, 서명 키 `keystore/`, 빌드 도구 `.tools/`는 저장소에 올리지 않습니다)
 
@@ -42,6 +43,29 @@ HUD(앞유리 반사) 모드는 지민님 요청으로 이번 개편에서 **완
 - Mode 04를 보내면 코드·프리즈 프레임·MIL이 실제처럼 지워집니다 (재연결하면 복원)
 - 데모는 이번 연결에만 쓰는 세션 한정 모드입니다. 진단·설정에서 데모를 골라도 `prefs.transport`에는
   실제 통신 방식(블루투스/BLE/Wi-Fi)을 덮어쓰지 않습니다.
+
+## 블루투스 연결 안정화 (1.2.4)
+
+저가형 ELM327(파란 미니 SPP)에서 연결이 간헐적으로 실패하던 원인 3가지를 고쳤습니다.
+1.2.3의 VIN 차종 판별·제조사별 DTC·배기량·`7C6` 분기는 그대로입니다.
+
+- **SPP connect 실패 시 채널 1 폴백 (`core/SppConnect.kt`, `BluetoothClassicTransport.connect()`)**
+  예전에는 `createRfcommSocketToServiceRecord(SPP_UUID)` 소켓 **생성**만 try/catch로 감싸서, 실제 연결이 실패하는
+  `created.connect()`에서 예외가 나면 리플렉션 `createRfcommSocket(1)` 폴백이 아예 실행되지 않았습니다.
+  이제 "SPP_UUID 소켓 생성 + connect()"를 한 번의 시도로 묶어, 어느 단계에서 실패해도 그 소켓을 반드시 닫고
+  **350ms** 쉬다가(인터럽트되면 즉시 중단) 채널 1 소켓으로 폴백합니다. 두 번 다 실패하면 두 원인을 담은
+  `IOException`을 던집니다.
+- **재연결 직전 이전 워커·소켓 정리 대기 (`core/ReconnectGate.kt`, `Vehicle.connect()`/`stopInternal()`)**
+  기존에는 `stopInternal()`이 이전 워커에 `interrupt()`만 걸고 끝나기를 기다리지 않았고, 새 연결 워커는
+  `session.disconnect()` 직후 곧장 `connect()`를 불러 저가형 클론이 자주 실패했습니다.
+  이제 `stopInternal()`이 이전 세션을 닫은 시각을 기록하고, **새 연결 워커 스레드가** `connect()` 전에
+  ① 이전 워커 스레드 종료를 최대 **1500ms** 기다리고 ② 직전 소켓 해제에서 최소 **350ms** 쿨다운이 남았으면
+  남은 시간만 기다립니다. 메인(UI) 스레드는 기다리지 않으며, 그 사이 다른 연결로 교체됐으면
+  (`generation != myGeneration`) 즉시 빠져나옵니다. 인터럽트도 `fail()`을 부르지 않고 조용히 끝냅니다.
+- **페어링 기기 선택 시 통신 방식 양방향 동기화 (`TransportChoice.kindForDeviceName()`, `DiagPage.renderDevices()`)**
+  예전에는 기기 이름에 `BLE`가 들어 있을 때만 `TransportKind.BLE`로 바꾸고, 일반 SPP 기기(`OBD2` 등)를
+  다시 눌러도 `CLASSIC`으로 되돌리지 않았습니다. 이제 `BLE` 포함(대소문자 무관)이면 `BLE`, 아니면 `CLASSIC`으로
+  `prefs.transport`와 화면의 선택 칩(`kind`)을 함께 갱신합니다.
 
 ## VIN 차종 자동 판별과 제조사별 인식 (1.2.3)
 

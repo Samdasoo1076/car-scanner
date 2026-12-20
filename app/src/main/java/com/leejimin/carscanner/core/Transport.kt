@@ -73,24 +73,28 @@ class BluetoothClassicTransport(
         // Discovery kills connection attempts on a Classic link, so cancel it first.
         try { adapter.cancelDiscovery() } catch (_: Exception) {}
         val device: BluetoothDevice = adapter.getRemoteDevice(address)
-        val created = createSocket(device)
-        socket = created
-        created.connect()
-        input = created.inputStream
-        output = created.outputStream
+        // 소켓 생성과 connect()를 한 번의 시도로 묶는다. connect()에서 실패해도 소켓을 닫고
+        // 350ms 뒤 리플렉션 채널 1 소켓으로 폴백한다(SppConnect).
+        val connected = try {
+            SppConnect.connectWithFallback(
+                openStandard = { device.createRfcommSocketToServiceRecord(SPP_UUID) },
+                openChannel1 = { createChannel1Socket(device) },
+                connect = { it.connect() },
+                close = { it.close() }
+            )
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("연결이 취소되었습니다")
+        }
+        socket = connected
+        input = connected.inputStream
+        output = connected.outputStream
     }
 
-    private fun createSocket(device: BluetoothDevice): BluetoothSocket {
-        var failure: Exception? = null
-        try {
-            return device.createRfcommSocketToServiceRecord(SPP_UUID)
-        } catch (e: Exception) { failure = e }
-        // Fallback used by the SPP clones with a broken service record.
-        try {
-            val method = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
-            return method.invoke(device, 1) as BluetoothSocket
-        } catch (e: Exception) { failure = e }
-        throw IOException("SPP 소켓을 열 수 없습니다 (${failure?.message ?: "알 수 없는 오류"})")
+    /** Fallback used by the SPP clones with a broken service record. */
+    private fun createChannel1Socket(device: BluetoothDevice): BluetoothSocket {
+        val method = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+        return method.invoke(device, 1) as BluetoothSocket
     }
 
     override fun disconnect() {

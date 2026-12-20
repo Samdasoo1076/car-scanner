@@ -141,6 +141,12 @@ object Vehicle {
     @Volatile private var running = false
     @Volatile private var generation = 0
     private var worker: Thread? = null
+    /** 직전 연결의 워커 스레드. 새 연결 워커가 종료를 잠깐 기다린다. */
+    @Volatile private var previousWorker: Thread? = null
+    /** 직전 세션 소켓을 닫은 시각(elapsedRealtime). 모르면 0. */
+    @Volatile private var lastSocketReleaseAt = 0L
+    /** 마지막으로 닫은 세션. 이미 닫힌 세션을 다시 닫을 때 해제 시각을 덮어쓰지 않으려고 기억한다. */
+    @Volatile private var releasedSession: Elm327Session? = null
     private var displacementCc = 998
     /** 이번 연결에서 VIN으로 판별한 배기량(cc). 0이면 설정값([displacementCc])을 쓴다. 세션 한정. */
     @Volatile private var sessionDisplacementCc = 0
@@ -190,6 +196,9 @@ object Vehicle {
         odometerSource = ""
         lastOdometerSyncAtKm = -1
         val myGeneration = ++generation
+        // 이전 워커·소켓 해제 시각은 새 워커가 connect() 직전에 확인한다. 메인(UI) 스레드는 기다리지 않는다.
+        val oldWorker = previousWorker
+        val releasedAt = lastSocketReleaseAt
         status = Status(Phase.CONNECTING, "어댑터에 연결하는 중…", demo = spec.kind == TransportKind.DEMO,
             transportLabel = spec.describe())
         dispatchStatus()
@@ -205,6 +214,16 @@ object Vehicle {
         if (Prefs(appContext).keepAlive) VehicleKeepAliveService.start(appContext)
         worker = Thread({
             try {
+                // ① 이전 워커 스레드가 끝나기를 최대 1.5초 기다리고,
+                // ② 직전 소켓 해제 뒤 최소 350ms 쿨다운이 남았으면 그 시간만 기다린다.
+                // 그 사이 다른 연결로 교체되면(generation 변경) 즉시 멈춘다. 인터럽트는 아래 catch로 빠진다.
+                val ready = ReconnectGate.awaitReady(
+                    previousWorker = oldWorker,
+                    releasedAt = releasedAt,
+                    now = { SystemClock.elapsedRealtime() },
+                    isCurrent = { generation == myGeneration }
+                )
+                if (!ready) return@Thread
                 val transport = createTransport(appContext, spec)
                 val newSession = Elm327Session(transport, ElmConfig(skipAtz = spec.skipAtz, minGapMs = spec.gapMs.toLong()))
                 session = newSession
@@ -283,6 +302,9 @@ object Vehicle {
                 // 지난번 연결이 어댑터를 뽑는 바람에 못 올린 주행·주행거리가 있으면 지금 다시 올린다.
                 launchPendingUpload(appContext)
                 pollLoop(newSession, myGeneration, monitor)
+            } catch (e: InterruptedException) {
+                // 연결이 해제·교체됐다. fail()을 부르지 않고 조용히 끝낸다.
+                Thread.currentThread().interrupt()
             } catch (e: Exception) {
                 if (generation == myGeneration) fail(describeFailure(e))
             }
@@ -302,7 +324,7 @@ object Vehicle {
 
     private fun fail(message: String) {
         running = false
-        try { session?.disconnect() } catch (_: Exception) {}
+        releaseSession(session)
         // 어댑터를 뽑아 통신이 끊긴 경우다. 포그라운드 서비스가 내려가면 백그라운드 네트워크가
         // 제한될 수 있으므로, 주행 저장과 업로드 스레드 시작을 서비스 종료보다 먼저 한다.
         saveLocalTrip()
@@ -323,11 +345,15 @@ object Vehicle {
         running = false
         sessionDisplacementCc = 0
         generation++
-        worker?.interrupt()
+        val oldWorker = worker
         worker = null
+        oldWorker?.interrupt()
         stopRecordingInternal()
-        try { session?.disconnect() } catch (_: Exception) {}
+        val oldSession = session
         session = null
+        releaseSession(oldSession)
+        // 새 연결 워커가 이전 워커의 종료를 기다릴 수 있게 남긴다.
+        previousWorker = oldWorker
         latest.clear()
         synchronized(history) { history.clear() }
         // 서비스가 내려가기 전에 주행을 대기열에 넣고 업로드를 시작한다.
@@ -338,6 +364,20 @@ object Vehicle {
         appContext?.let { VehicleKeepAliveService.stop(it) }
         status = Status(Phase.IDLE, message)
         dispatchStatus()
+    }
+
+    /**
+     * 세션을 닫고 소켓을 실제로 해제한 시각을 남긴다. 새 연결 워커는 이 시각에서 최소 쿨다운이
+     * 지날 때까지 기다린 뒤 connect()를 부른다. 이미 닫아 둔 같은 세션을 다시 닫을 때는 시각을 덮어쓰지 않는다.
+     */
+    private fun releaseSession(target: Elm327Session?) {
+        if (target == null) return
+        val alreadyReleased = target === releasedSession
+        try { target.disconnect() } catch (_: Exception) {}
+        if (!alreadyReleased) {
+            releasedSession = target
+            lastSocketReleaseAt = SystemClock.elapsedRealtime()
+        }
     }
 
     /** 업로드 스레드가 짧은 시간 안에 끝나기를 기다린다. 화면(메인) 스레드에서는 기다리지 않는다. */
