@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.leejimin.carscanner.core.CarSync
 import com.leejimin.carscanner.core.HeaderTitle
+import com.leejimin.carscanner.core.OdometerGuard
 import com.leejimin.carscanner.core.Prefs
 import com.leejimin.carscanner.core.TransportChoice
 import com.leejimin.carscanner.core.TransportKind
@@ -49,6 +50,11 @@ class MainActivity : android.app.Activity(), Vehicle.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        // 과거 버전(1.2.4 이하)이 데모 고정값(92,810km)을 총 주행거리로 저장한 기기라면 앱을 열 때 비운다.
+        // 사용자가 직접 저장했거나 실차 OBD에서 실제로 읽은 적이 있으면 OdometerGuard가 건드리지 않는다.
+        val odometerState = prefs.odometerState()
+        val cleanedOdometer = OdometerGuard.cleanPollutedOnStartup(odometerState, demo = Vehicle.status.demo)
+        if (cleanedOdometer != odometerState) prefs.applyOdometerState(cleanedOdometer)
         Themes.apply(prefs.theme)
         tab = savedInstanceState?.getInt(KEY_TAB) ?: TAB_CLUSTER
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -72,7 +78,7 @@ class MainActivity : android.app.Activity(), Vehicle.Listener {
     private fun flushPendingUploads() {
         if (!CarSync.isLinked(this)) return
         val hasPending = runCatching {
-            CarSync.queue(this).size() > 0 || (prefs.odometer() ?: -1) > prefs.odometerSynced
+            CarSync.queue(this).size() > 0 || OdometerGuard.needsSync(prefs.odometerState())
         }.getOrDefault(false)
         if (!hasPending) return
         Thread {

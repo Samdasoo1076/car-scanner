@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.leejimin.carscanner.core.CarSync
 import com.leejimin.carscanner.core.DiagState
+import com.leejimin.carscanner.core.OdometerGuard
 import com.leejimin.carscanner.core.Prefs
 import com.leejimin.carscanner.core.Vehicle
 
@@ -317,12 +318,17 @@ class ClusterPage(host: MainActivity) : TabPage(host) {
 
     private fun refreshSlow() {
         if (!::odometerRow.isInitialized) return
-        val km = Vehicle.odometerKm ?: prefs.odometer()
+        // 데모 모드: 데모 계기판 값만 보여 준다(저장값으로 대체하지 않음).
+        // 실차: 이번에 읽은 실측값 → 신뢰할 수 있는 저장값(오염된 92,810은 제외) 순.
+        val demo = Vehicle.status.demo
+        val km = OdometerGuard.displayKm(demo, Vehicle.odometerKm, prefs.odometerState())
         odometerRow.value?.text = km?.let { "%,d".format(it) } ?: "—"
         val source = Vehicle.odometerSource
-        if (source.isNotBlank()) {
-            val sub = (odometerRow.view.getChildAt(1) as? LinearLayout)?.getChildAt(1) as? TextView
-            sub?.text = "$source · OBD 탈거 시 가계부 자동 반영"
+        val odoSub = (odometerRow.view.getChildAt(1) as? LinearLayout)?.getChildAt(1) as? TextView
+        odoSub?.text = when {
+            demo -> "${source.ifBlank { "데모" }} · 데모 값(저장 안 함)"
+            source.isNotBlank() -> "$source · OBD 탈거 시 가계부 자동 반영"
+            else -> "OBD 탈거 시 가계부 자동 반영"
         }
 
         val linked = CarSync.isLinked(host)

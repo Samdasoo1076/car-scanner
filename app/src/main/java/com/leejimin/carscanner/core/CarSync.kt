@@ -46,7 +46,12 @@ object CarSync {
                 queue.remove(entry.clientId)
                 // tools_car_sync 는 서버에서 car_odometer_set 으로 총 주행거리도 갱신한다.
                 // 서버에 반영된 마지막 총 주행거리를 기억해 두 번 올리지 않게 한다.
-                Values.int(trip, "odometerKm")?.let { if (it > prefs.odometerSynced) prefs.odometerSynced = it }
+                // 데모 주행의 가짜 주행거리(92,810)는 반영값으로 기록하지 않는다.
+                if (Values.bool(trip, "demo") != true && Values.string(trip, "source") != "demo") {
+                    val current = prefs.odometerState()
+                    val next = OdometerGuard.applyUploaded(current, Values.int(trip, "odometerKm"))
+                    if (next != current) prefs.applyOdometerState(next)
+                }
                 sent++
             } catch (e: CarApiFailure) {
                 error = e.message
@@ -105,9 +110,11 @@ object CarSync {
         input["vehicleId"] = vehicleId
         if (month != null) input["month"] = month
         val dashboard = CarBookParser.parse(api(prefs).post("tools_car_dashboard", input))
-        dashboard.odometer?.let {
-            if (it > prefs.odometerBase) prefs.odometerBase = it
-            if (it > prefs.odometerSynced) prefs.odometerSynced = it
+        dashboard.odometer?.let { serverKm ->
+            // 서버가 가진 값도 과거 데모 업로드로 92,810이 박혔을 수 있어 OdometerGuard를 거친다.
+            val current = prefs.odometerState()
+            val next = OdometerGuard.applyServerReported(current, serverKm)
+            if (next != current) prefs.applyOdometerState(next)
         }
         prefs.carVehicleName = dashboard.vehicle.name
         return dashboard
@@ -121,7 +128,13 @@ object CarSync {
         prefs.vehicleName = vehicle.name
     }
 
-    fun saveOdometer(context: Context, km: Int): Int {
+    /**
+     * 총 주행거리를 가계부에 저장한다.
+     *
+     * @param manual 사용자가 차계부(`CarBookPage`)에서 직접 입력해 저장한 값이면 true(기존 값보다 작아도 덮어쓴다).
+     *   OBD 실측값 자동 반영이면 false — 기존 값이 데모 고정값(92,810)으로 오염됐을 때만 작은 값도 교체한다.
+     */
+    fun saveOdometer(context: Context, km: Int, manual: Boolean = true): Int {
         val prefs = Prefs(context)
         requireLinked(prefs)
         val response = api(prefs).post(
@@ -130,8 +143,9 @@ object CarSync {
             write = true
         )
         val odometer = Values.int(response, "odometer") ?: km
-        prefs.odometerBase = odometer
-        prefs.odometerSynced = odometer
+        val current = prefs.odometerState()
+        val next = OdometerGuard.afterSave(current, odometer, manual = manual)
+        if (next != current) prefs.applyOdometerState(next)
         return odometer
     }
 
@@ -142,7 +156,8 @@ object CarSync {
      */
     fun syncOdometerIfBehind(context: Context): Boolean {
         val prefs = Prefs(context)
-        val km = prefs.odometer() ?: return false
+        // 오염된 데모 고정값(92,810)은 올릴 기준값으로 쓰지 않는다.
+        val km = OdometerGuard.trustedBase(prefs.odometerState()) ?: return false
         if (!TripOdometerSync.shouldUpload(
                 odometerKm = km,
                 syncedKm = prefs.odometerSynced,
@@ -153,7 +168,7 @@ object CarSync {
             )
         ) return false
         return runCatching {
-            saveOdometer(context, km)
+            saveOdometer(context, km, manual = false)
             true
         }.getOrDefault(false)
     }
@@ -168,7 +183,7 @@ object CarSync {
         input["intervalMonths"] = item.intervalMonths
         input["revision"] = item.revision
         input["replacedOn"] = date
-        input["replacedKm"] = odometerKm ?: prefs.odometer()
+        input["replacedKm"] = odometerKm ?: OdometerGuard.trustedBase(prefs.odometerState())
         val response = api(prefs).post("tools_car_maintenance_save", input, write = true)
         return CarBookParser.maintenanceItem(Values.map(response["item"]))
     }
@@ -201,7 +216,11 @@ object CarSync {
         input["liters"] = liters.ifBlank { null }
         input["note"] = note
         api(prefs).post("tools_vehicle_log_save", input, write = true)
-        if (odometerKm != null && odometerKm > prefs.odometerBase) prefs.odometerBase = odometerKm
+        if (odometerKm != null && odometerKm > prefs.odometerBase) {
+            prefs.odometerBase = odometerKm
+            // 사용자가 직접 입력한 주행거리이므로 앱 시작 정리 대상에서 빠지게 표시한다.
+            prefs.odometerUserSaved = true
+        }
     }
 
     fun saveAutoLink(context: Context, autoLink: Boolean, revision: String) {

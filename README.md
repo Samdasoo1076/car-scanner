@@ -6,12 +6,12 @@ Car Scanner ELM OBD2의 **공개된 화면 구성과 기능**만 참고했고, �
 (상용 앱의 APK/바이너리는 사용하지 않았습니다).
 
 - 패키지: `com.leejimin.carscanner`
-- 버전: `1.2.4` (versionCode 10) — 블루투스 연결 간헐 실패 수정(SPP connect 폴백·재연결 쿨다운·페어링 기기 선택 양방향 동기화)
+- 버전: `1.2.5` (versionCode 11) — 데모 총 주행거리(92,810km) 오염 방지
   (1.2.0의 풀블리드 계기판 4탭 UI·출발·도착 지점 기록, 1.2.1의 SQLite·경로 지도, 1.2.2의 데모 고정 수정,
-  1.2.3의 VIN 차종 자동 판별·제조사별 고장 코드·배기량·총주행거리 프로브 분기 위에 이어서)
+  1.2.3의 VIN 차종 자동 판별·제조사별 고장 코드·배기량·총주행거리 프로브 분기, 1.2.4의 블루투스 연결 안정화 위에 이어서)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 순수 Android SDK + Kotlin stdlib (AndroidX·AAR·Gradle 의존성 없음)
-- APK: 1.2.4도 지민님 실기기 확인 전이라 릴리스하지 않았습니다. 미리보기 빌드는
+- APK: 1.2.5도 지민님 실기기 확인 전이라 릴리스하지 않았습니다. 미리보기 빌드는
   `feat/cluster-ui` 브랜치의 `dist/app-debug.apk`(서명: 기존 debug keystore)로 나옵니다.
   (빌드 산출물 `dist/`, 서명 키 `keystore/`, 빌드 도구 `.tools/`는 저장소에 올리지 않습니다)
 
@@ -43,6 +43,37 @@ HUD(앞유리 반사) 모드는 지민님 요청으로 이번 개편에서 **완
 - Mode 04를 보내면 코드·프리즈 프레임·MIL이 실제처럼 지워집니다 (재연결하면 복원)
 - 데모는 이번 연결에만 쓰는 세션 한정 모드입니다. 진단·설정에서 데모를 골라도 `prefs.transport`에는
   실제 통신 방식(블루투스/BLE/Wi-Fi)을 덮어쓰지 않습니다.
+- 데모 계기판이 보여 주는 총 주행거리 **92,810km**는 시뮬레이션 값이며 어떤 경로로도 저장되지 않습니다(1.2.5).
+
+## 데모 총 주행거리 오염 방지 (1.2.5)
+
+1.2.4 이하에서는 데모 주행을 `가계부에 저장`하거나 스냅샷을 만들 때 데모 계기판의 가짜 총 주행거리
+**92,810km**가 `prefs.odometerBase`에 저장될 수 있었습니다. 한 번 박히면 실차 OBD에서 실제 계기판 값
+`82,405km`처럼 **더 작은** 실측값을 읽어도 "기존 값보다 클 때만 갱신" 규칙 때문에 92,810km가 그대로 남아,
+계기판은 82,405km인데 앱·차계부는 92,810km로 보였습니다(그리고 `odometerSynced`까지 92,810으로 막혔습니다).
+
+판단 규칙을 순수 Kotlin 헬퍼 `core/OdometerGuard.kt`에 모으고 저장·표시 경로 전부를 이 헬퍼로 통과시킵니다.
+1.2.3의 VIN·제조사별 DTC·배기량·`7C6` 분기와 1.2.4의 `SppConnect`·`ReconnectGate`·`TransportChoice.kindForDeviceName`
+코드는 건드리지 않았습니다.
+
+- **데모 차단 (`Vehicle.snapshot()`·`enqueueTrip()`·`publishOdometer()`, `OdometerGuard`)**
+  데모 세션(`status.demo = true`)에서는 스냅샷의 `odometerStartKm`·`measuredOdometerKm`을 모두 `null`로 넘겨
+  92,810km가 주행 스냅샷·대기열·서버로 가지 않게 했고, `enqueueTrip()`의 `prefs.odometerBase` 갱신과
+  `publishOdometer()`의 저장도 데모에서는 하지 않습니다. 데모 세션을 닫으면 메모리의 `odometerKm`도 비웁니다.
+- **오염값(92,810) 즉시 교체 (`OdometerGuard.applyMeasured()`)**
+  기존 `odometerBase`가 92,810이면 실차 OBD 실측값이 더 작아도 즉시 교체하고, `odometerSynced`가 92,810이면
+  -1(서버 미반영)로 되돌려 실측값이 다시 가계부로 올라가게 합니다. 정상 기준값(82,405)일 때는 더 큰 실측값
+  (82,450)만 받고 더 작은 이상값(80,000)은 무시합니다.
+- **앱 시작·실차 연결 시 오염 정리 (`OdometerGuard.cleanPollutedOnStartup()`, `MainActivity.onCreate()` · `Vehicle.connect()`)**
+  과거 버전이 남긴 92,810은 사용자가 직접 저장한 적도 없고(`odometer_user_saved = false`) 실차 OBD에서 실제로
+  읽어 온 적도 없으면(`odometer_obd_measured = false`) -1로 비웁니다. 진짜 차가 우연히 92,810km인 경우는
+  두 표시 중 하나가 남아 지워지지 않습니다. 서버 대시보드·업로드 응답의 92,810도 저장값으로 옮기지 않습니다.
+- **사용자 직접 저장은 그대로 (`CarSync.saveOdometer(manual = true)`, `CarBookPage`)**
+  차계부 `+ 기록 추가 → 누적 주행거리`에서 직접 저장한 값은 기존보다 작아도 그대로 덮어쓰고(`userSaved = true`)
+  서버에 저장합니다. OBD 실측 자동 반영(`manual = false`)만 위 규칙을 따릅니다.
+- **화면 표시 (`ClusterPage.refreshSlow()`, `CarBookPage.odoText()`, `OdometerGuard.displayKm()`)**
+  데모 모드에서는 데모 계기판 값만 보여 주고 저장값으로 대체하지 않습니다(부제 `데모 값(저장 안 함)`).
+  실차에서는 이번 연결의 실측값 → 신뢰할 수 있는 저장값 → 서버 대시보드 값 순이고, 오염된 92,810은 숨깁니다.
 
 ## 블루투스 연결 안정화 (1.2.4)
 

@@ -107,7 +107,35 @@ class Prefs(context: Context) {
         get() = sp.getInt("odometer_synced", -1)
         set(value) { sp.edit().putInt("odometer_synced", value).apply() }
 
+    /** 사용자가 차계부에서 직접 총 주행거리를 저장한 적이 있는지(1.2.5+). */
+    var odometerUserSaved: Boolean
+        get() = sp.getBoolean("odometer_user_saved", false)
+        set(value) { sp.edit().putBoolean("odometer_user_saved", value).apply() }
+
+    /** 실차 OBD에서 읽은 실측값으로 총 주행거리를 갱신한 적이 있는지(1.2.5+, 데모 제외). */
+    var odometerObdMeasured: Boolean
+        get() = sp.getBoolean("odometer_obd_measured", false)
+        set(value) { sp.edit().putBoolean("odometer_obd_measured", value).apply() }
+
     fun odometer(): Int? = odometerBase.takeIf { it >= 0 }
+
+    /** 총 주행거리 저장 값 한 벌. 저장·표시 판단은 [OdometerGuard]가 한다. */
+    fun odometerState(): OdometerGuard.Stored = OdometerGuard.Stored(
+        base = odometerBase,
+        synced = odometerSynced,
+        userSaved = odometerUserSaved,
+        obdMeasured = odometerObdMeasured
+    )
+
+    /** 바뀐 항목만 SharedPreferences에 쓴다. */
+    fun applyOdometerState(state: OdometerGuard.Stored) {
+        val editor = sp.edit()
+        if (state.base != odometerBase) editor.putInt("odometer_base", state.base)
+        if (state.synced != odometerSynced) editor.putInt("odometer_synced", state.synced)
+        if (state.userSaved != odometerUserSaved) editor.putBoolean("odometer_user_saved", state.userSaved)
+        if (state.obdMeasured != odometerObdMeasured) editor.putBoolean("odometer_obd_measured", state.obdMeasured)
+        editor.apply()
+    }
 
     fun bestResult(test: AccelerationTimer.Test): Double? =
         sp.getFloat("best_" + test.name, -1f).takeIf { it > 0 }?.toDouble()

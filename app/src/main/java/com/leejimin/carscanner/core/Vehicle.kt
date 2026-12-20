@@ -195,6 +195,17 @@ object Vehicle {
         odometerKm = null
         odometerSource = ""
         lastOdometerSyncAtKm = -1
+        // 실차 연결 시작: 과거 버전(1.2.4 이하)이 데모 고정값(92,810km)으로 오염시킨 저장값을 비운다.
+        // 사용자가 직접 저장했거나 실차 OBD에서 실제로 읽은 적이 있으면 OdometerGuard가 건드리지 않는다.
+        if (spec.kind != TransportKind.DEMO) {
+            try {
+                val prefs = Prefs(appContext)
+                val state = prefs.odometerState()
+                val cleaned = OdometerGuard.cleanPollutedOnStartup(state, demo = false)
+                if (cleaned != state) prefs.applyOdometerState(cleaned)
+            } catch (_: Exception) {
+            }
+        }
         val myGeneration = ++generation
         // 이전 워커·소켓 해제 시각은 새 워커가 connect() 직전에 확인한다. 메인(UI) 스레드는 기다리지 않는다.
         val oldWorker = previousWorker
@@ -324,6 +335,11 @@ object Vehicle {
 
     private fun fail(message: String) {
         running = false
+        // 데모 세션의 가짜 총 주행거리(92,810km)는 연결이 끊긴 뒤에도 화면·저장에 남지 않게 버린다.
+        if (status.demo) {
+            odometerKm = null
+            odometerSource = ""
+        }
         releaseSession(session)
         // 어댑터를 뽑아 통신이 끊긴 경우다. 포그라운드 서비스가 내려가면 백그라운드 네트워크가
         // 제한될 수 있으므로, 주행 저장과 업로드 스레드 시작을 서비스 종료보다 먼저 한다.
@@ -362,6 +378,11 @@ object Vehicle {
         waitForUpload(upload)
         TripLocation.stop()
         appContext?.let { VehicleKeepAliveService.stop(it) }
+        // 데모 세션의 가짜 총 주행거리(92,810km)는 연결을 닫은 뒤에도 남기지 않는다.
+        if (status.demo) {
+            odometerKm = null
+            odometerSource = ""
+        }
         status = Status(Phase.IDLE, message)
         dispatchStatus()
     }
@@ -457,7 +478,8 @@ object Vehicle {
         ) return null
         if (km <= lastOdometerSyncAtKm) return null
         lastOdometerSyncAtKm = km
-        val thread = Thread({ runCatching { CarSync.saveOdometer(context, km) } }, "car-scanner-odometer")
+        // OBD 실측 자동 반영이므로 manual = false (오염된 데모값만 작아도 교체).
+        val thread = Thread({ runCatching { CarSync.saveOdometer(context, km, manual = false) } }, "car-scanner-odometer")
         thread.isDaemon = true
         thread.start()
         return thread
@@ -465,6 +487,10 @@ object Vehicle {
 
     private fun snapshot(context: Context): TripSnapshot {
         val prefs = Prefs(context)
+        val demo = status.demo
+        // 데모의 총 주행거리(92,810km)는 가짜 값이라 시작값·실측값 모두 스냅샷에 싣지 않는다.
+        // 오염된 저장값(92,810)도 시작값으로 쓰지 않는다(OdometerGuard가 걸러 낸다).
+        val odo = OdometerGuard.snapshotOdometer(demo, prefs.odometerState(), odometerKm)
         return TripSnapshots.build(
             startedAtMs = trip.startedAtMs,
             endedAtMs = trip.endedAtMs,
@@ -472,17 +498,21 @@ object Vehicle {
             drivingSeconds = trip.elapsedSeconds.toInt(),
             maxSpeedKmh = trip.maxSpeedKmh,
             fuelLiters = trip.fuelLiters,
-            odometerStartKm = prefs.odometer(),
+            odometerStartKm = odo.startKm,
             // 이번 주행 중 OBD로 실측한 총 주행거리가 있으면 그 값을 우선 쓴다.
-            measuredOdometerKm = odometerKm,
+            measuredOdometerKm = odo.measuredKm,
             health = health.snapshot(),
-            source = if (status.demo) "demo" else "obd"
+            source = if (demo) "demo" else "obd"
         )
     }
 
     private fun enqueueTrip(context: Context, prefs: Prefs, snapshot: TripSnapshot): Thread? {
         val queued = CarSync.queue(context).add(snapshot.clientId, Json.write(snapshot.payload()), System.currentTimeMillis())
-        snapshot.odometerKm?.let { if (it > prefs.odometerBase) prefs.odometerBase = it }
+        // 데모 스냅샷의 총 주행거리는 저장 기준값에 반영하지 않는다(과거 92,810 오염 경로).
+        // 실차면 실측값이 오염값보다 작아도 교체하고, 더 작은 이상값은 무시한다.
+        val current = prefs.odometerState()
+        val next = OdometerGuard.applyTripSnapshot(current, snapshot.odometerKm, demo = status.demo)
+        if (next != current) prefs.applyOdometerState(next)
         if (!queued) return null
         if (prefs.moneyToken.isBlank() || prefs.carVehicleId <= 0) return null
         val thread = Thread({ runCatching { CarSync.uploadPending(context) } }, "car-scanner-upload")
@@ -647,7 +677,10 @@ object Vehicle {
         val context = appContext ?: return
         try {
             val prefs = Prefs(context)
-            if (km > prefs.odometerBase) prefs.odometerBase = km
+            val current = prefs.odometerState()
+            // 기존 값이 데모 고정값(92,810) 오염이면 실측값이 더 작아도 즉시 교체한다.
+            val next = OdometerGuard.applyMeasured(current, km, demo = false)
+            if (next != current) prefs.applyOdometerState(next)
         } catch (_: Exception) {
         }
     }

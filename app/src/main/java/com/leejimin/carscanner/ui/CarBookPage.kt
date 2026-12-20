@@ -13,6 +13,7 @@ import com.leejimin.carscanner.core.CarDashboard
 import com.leejimin.carscanner.core.CarSync
 import com.leejimin.carscanner.core.FuelFill
 import com.leejimin.carscanner.core.MaintenanceItem
+import com.leejimin.carscanner.core.OdometerGuard
 import com.leejimin.carscanner.core.Prefs
 import com.leejimin.carscanner.core.TripFormat
 import com.leejimin.carscanner.core.TripRecord
@@ -82,7 +83,13 @@ class CarBookPage(host: MainActivity) : TabPage(host) {
     }
 
     private fun odoText(): String {
-        val km = Vehicle.odometerKm ?: prefs.odometer() ?: dashboard?.odometer
+        // 데모 모드에선 데모 값만, 실차는 실측값 → 신뢰할 수 있는 저장값 → 서버 값 순(오염된 92,810은 제외).
+        val km = OdometerGuard.displayKm(
+            demo = Vehicle.status.demo,
+            measuredKm = Vehicle.odometerKm,
+            stored = prefs.odometerState(),
+            dashboardKm = dashboard?.odometer
+        )
         return km?.let { "%,d km".format(it) } ?: "— km"
     }
 
@@ -402,7 +409,7 @@ class CarBookPage(host: MainActivity) : TabPage(host) {
                 Triple("날짜 (YYYY-MM-DD)", today, false),
                 Triple("주유 금액 (원)", "", true),
                 Triple("주유량 (L, 선택)", "", false),
-                Triple("누적 주행거리 (km, 선택)", prefs.odometer()?.toString() ?: "", true),
+                Triple("누적 주행거리 (km, 선택)", OdometerGuard.trustedBase(prefs.odometerState())?.toString() ?: "", true),
                 Triple("메모 (선택)", "", false)
             )
         ) { values ->
@@ -427,7 +434,7 @@ class CarBookPage(host: MainActivity) : TabPage(host) {
             "${item.name} 교체 기록",
             listOf(
                 Triple("교체 날짜 (YYYY-MM-DD)", today, false),
-                Triple("교체 시 주행거리 (km)", prefs.odometer()?.toString() ?: "", true)
+                Triple("교체 시 주행거리 (km)", OdometerGuard.trustedBase(prefs.odometerState())?.toString() ?: "", true)
             )
         ) { values ->
             Thread {
@@ -457,9 +464,13 @@ class CarBookPage(host: MainActivity) : TabPage(host) {
     }
 
     private fun odometerDialog() {
+        // 데모 값(92,810)은 실제 차 값이 아니므로 입력칸에 미리 채우지 않는다.
+        val prefill = OdometerGuard.trustedBase(prefs.odometerState())?.toString()
+            ?: Vehicle.odometerKm?.takeIf { !Vehicle.status.demo }?.toString()
+            ?: ""
         formDialog(
             "누적 주행거리",
-            listOf(Triple("현재 계기판 주행거리 (km)", (prefs.odometer() ?: Vehicle.odometerKm)?.toString() ?: "", true))
+            listOf(Triple("현재 계기판 주행거리 (km)", prefill, true))
         ) { values ->
             val km = values[0].toIntOrNull()
             if (km == null || km < 0) {
@@ -467,7 +478,8 @@ class CarBookPage(host: MainActivity) : TabPage(host) {
                 return@formDialog
             }
             Thread {
-                runCatching { CarSync.saveOdometer(host, km) }
+                // 사용자가 직접 저장한 값이므로 기존 값보다 작아도 그대로 덮어쓴다(manual = true).
+                runCatching { CarSync.saveOdometer(host, km, manual = true) }
                     .onSuccess {
                         handler.post {
                             toast("주행거리를 저장했습니다")
